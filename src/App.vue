@@ -1077,6 +1077,13 @@ function swipeUp(e: PointerEvent) {
     return
   }
   const dir = dx < 0 ? 1 : -1
+  // Reduced motion: the card never moved, so switch at once (no fly-out).
+  if (reducedMotion.matches) {
+    setDrag(0)
+    el?.classList.remove('dragging')
+    step(dir)
+    return
+  }
   // Fly out with the release speed (at least as fast as the finger moved).
   const out = -dir * width * .9
   const ms = Math.max(110, Math.min(220, Math.abs(out - dx) / Math.max(1.2, Math.abs(vx))))
