@@ -61,6 +61,24 @@ export function geometry(scene: Scene, layout: Layout) {
 
 type AtlasImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap
 
+// One download per atlas: the first one starts before the renderer exists
+// (App.vue prefetch) and the renderer picks the same response up.
+const atlasDownloads = new Map<string, Promise<Blob>>()
+export function fetchAtlas(url: string) {
+  let download = atlasDownloads.get(url)
+  if (!download) {
+    download = fetch(url).then(response => {
+      if (!response.ok) throw new Error(`atlas ${response.status}`)
+      return response.blob()
+    })
+    atlasDownloads.set(url, download)
+    // Not picked up (e.g. the song changed): let it go after a while.
+    const forget = () => setTimeout(() => { if (atlasDownloads.get(url) === download) atlasDownloads.delete(url) }, 30000)
+    download.then(forget, () => atlasDownloads.delete(url))
+  }
+  return download
+}
+
 async function loadAtlas(scene: Scene): Promise<AtlasImage> {
   // Decoded off the main thread into a bitmap that stays decoded: an <img>
   // after decode() may still be decoded again (synchronously, ~40 MB of lossless
@@ -68,8 +86,9 @@ async function loadAtlas(scene: Scene): Promise<AtlasImage> {
   async function decode(url: string): Promise<HTMLImageElement | ImageBitmap> {
     if (typeof createImageBitmap === 'function') {
       try {
-        const response = await fetch(url)
-        if (response.ok) return await createImageBitmap(await response.blob())
+        const blob = await fetchAtlas(url)
+        atlasDownloads.delete(url)
+        return await createImageBitmap(blob)
       } catch { /* fall back to <img> */ }
     }
     const image = new Image()

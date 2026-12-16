@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
 import { createFader } from './fade'
-import { createStage, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
+import { createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
@@ -65,6 +65,11 @@ measure()
 const sidebarKey = 'miku-sidebar'
 const sidebarDefault = () => !embed && roomy.value && stored(sidebarKey) !== 'closed'
 const sidebarOpen = ref(sidebarDefault())
+// Playlist thumbnails load once the list has been shown: in the closed phone
+// drawer (just off-screen, so lazy loading still fetched them) 39 thumbnails
+// competed with the first card's poster and atlas.
+const listSeen = ref(sidebarOpen.value)
+watch(sidebarOpen, open => { if (open) listSeen.value = true })
 watch([wide, roomy], () => { sidebarOpen.value = sidebarDefault() })
 function toggleSidebar() {
   if (embed) return
@@ -547,6 +552,8 @@ function prefetch() {
     const art = activeArt.value ?? scene.value
     const urls = [sceneFile(art)]
     if (art.atlasSuffix === '-sleeve') urls.push(sceneFile(art, ''))
+    // The same download the renderer will decode (stage.ts fetchAtlas).
+    if (typeof createImageBitmap === 'function') { urls.forEach(url => void fetchAtlas(url).catch(() => {})); return }
     return preloadImages(urls, true)
   }
   if (!renderer || !list.length) return
@@ -1434,18 +1441,18 @@ onUnmounted(() => {
         </li>
         <template v-if="mode === 'songs'">
           <!-- v-memo: a row re-renders only when what it shows changes, not on every frame. -->
-          <li v-for="item in queue" :key="item.key" v-memo="[item === track, item.liked, item.src, item.duration, item.title, item.titleZh, item.artist, titleLang, scenes.length, extraScenes.length]">
+          <li v-for="item in queue" :key="item.key" v-memo="[item === track, item.liked, item.src, item.duration, item.title, item.titleZh, item.artist, titleLang, scenes.length, extraScenes.length, listSeen]">
             <button class="item" :class="{ missing: !item.src }" :aria-current="item === track" :title="item.src ? undefined : '没有音频，只切换画面'" @click="pick(item)">
-              <img v-if="sceneById(item.scene)" loading="lazy" decoding="async" :src="thumb(sceneById(item.scene)!, item.liked)" alt="" :style="{ background: sceneById(item.scene)!.bg }">
+              <img v-if="sceneById(item.scene)" loading="lazy" decoding="async" :src="listSeen ? thumb(sceneById(item.scene)!, item.liked) : undefined" alt="" :style="{ background: sceneById(item.scene)!.bg }">
               <span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span><em v-if="zh(item)" class="zh">{{ zh(item) }}</em><small v-if="item.artist">{{ item.artist }}</small></span>
               <Heart v-if="item.liked" class="liked"/><span v-if="item.duration" class="length">{{ stamp(item.duration) }}</span>
             </button>
           </li>
         </template>
         <template v-else>
-          <li v-for="(s, i) in scenes" :key="s.id" v-memo="[i === index, songOf(s.id)?.liked, songOf(s.id)?.title, titleLang]">
+          <li v-for="(s, i) in scenes" :key="s.id" v-memo="[i === index, songOf(s.id)?.liked, songOf(s.id)?.title, titleLang, listSeen]">
             <button class="item" :aria-current="i === index" @click="choose(i)">
-              <img loading="lazy" decoding="async" :src="thumb(s, songOf(s.id)?.liked)" alt="" :style="{ background: s.bg }">
+              <img loading="lazy" decoding="async" :src="listSeen ? thumb(s, songOf(s.id)?.liked) : undefined" alt="" :style="{ background: s.bg }">
               <span class="name"><span class="title" :title="songOf(s.id)?.title ?? s.title"><i>{{ songOf(s.id)?.title ?? s.title }}</i></span><em v-if="songOf(s.id) && zh(songOf(s.id)!)" class="zh">{{ zh(songOf(s.id)!) }}</em></span><span class="length">{{ stamp(s.id) }}</span>
             </button>
           </li>
