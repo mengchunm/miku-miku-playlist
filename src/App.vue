@@ -107,7 +107,9 @@ function marquee(event: Event) {
 }
 function zh(item: Track) { return titleLang.value === 'ja-zh' && item.titleZh && item.titleZh !== item.title ? item.titleZh : '' }
 function fullTitle(item: Track) { return zh(item) ? `${item.title}（${zh(item)}）` : item.title }
-function songOf(scene: number) { return catalog.find(item => item.scene === scene) }
+// Lookups by scene id: the playlist calls them for every row on every render.
+const songByScene = computed(() => new Map(catalog.map(item => [item.scene, item])))
+function songOf(scene: number) { return songByScene.value.get(scene) }
 // Imported local files; they belong to both queues and are bound to the scene shown when imported.
 const imported = reactive<Track[]>([])
 const queue = computed(() => mode.value === 'mv' ? [mvTrack, ...imported] : [...catalog, ...imported])
@@ -1431,7 +1433,8 @@ onUnmounted(() => {
           </button>
         </li>
         <template v-if="mode === 'songs'">
-          <li v-for="item in queue" :key="item.key">
+          <!-- v-memo: a row re-renders only when what it shows changes, not on every frame. -->
+          <li v-for="item in queue" :key="item.key" v-memo="[item === track, item.liked, item.src, item.duration, item.title, item.titleZh, item.artist, titleLang, scenes.length, extraScenes.length]">
             <button class="item" :class="{ missing: !item.src }" :aria-current="item === track" :title="item.src ? undefined : '没有音频，只切换画面'" @click="pick(item)">
               <img v-if="sceneById(item.scene)" loading="lazy" decoding="async" :src="thumb(sceneById(item.scene)!, item.liked)" alt="" :style="{ background: sceneById(item.scene)!.bg }">
               <span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span><em v-if="zh(item)" class="zh">{{ zh(item) }}</em><small v-if="item.artist">{{ item.artist }}</small></span>
@@ -1440,7 +1443,7 @@ onUnmounted(() => {
           </li>
         </template>
         <template v-else>
-          <li v-for="(s, i) in scenes" :key="s.id">
+          <li v-for="(s, i) in scenes" :key="s.id" v-memo="[i === index, songOf(s.id)?.liked, songOf(s.id)?.title, titleLang]">
             <button class="item" :aria-current="i === index" @click="choose(i)">
               <img loading="lazy" decoding="async" :src="thumb(s, songOf(s.id)?.liked)" alt="" :style="{ background: s.bg }">
               <span class="name"><span class="title" :title="songOf(s.id)?.title ?? s.title"><i>{{ songOf(s.id)?.title ?? s.title }}</i></span><em v-if="songOf(s.id) && zh(songOf(s.id)!)" class="zh">{{ zh(songOf(s.id)!) }}</em></span><span class="length">{{ stamp(s.id) }}</span>
