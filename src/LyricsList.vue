@@ -33,6 +33,7 @@ function center(smooth = true) {
 function stopScrub(recenter: boolean) {
   scrubbing = false
   aim.value = -1
+  centres = null
   clearTimeout(idleTimer)
   if (recenter) center()
 }
@@ -47,13 +48,20 @@ function userInput() {
   idleTimer = window.setTimeout(() => stopScrub(true), idleMs)
   requestAnimationFrame(updateAim)
 }
+// Line centres, measured once per scrub (each scroll event used to read every
+// line's layout); cleared when the scrub ends or the window resizes.
+let centres: number[] | null = null
+const forgetCentres = () => { centres = null }
+addEventListener('resize', forgetCentres)
+onUnmounted(() => removeEventListener('resize', forgetCentres))
 function updateAim() {
   const list = box.value
   if (!list || !scrubbing) return
   const middle = list.scrollTop + list.clientHeight / 2
+  centres ??= [...list.querySelectorAll<HTMLElement>('li.line')].map(item => item.offsetTop + item.offsetHeight / 2)
   let best = -1, distance = Infinity
-  list.querySelectorAll<HTMLElement>('li.line').forEach((item, i) => {
-    const d = Math.abs(item.offsetTop + item.offsetHeight / 2 - middle)
+  centres.forEach((centre, i) => {
+    const d = Math.abs(centre - middle)
     if (d < distance) { distance = d; best = i }
   })
   aim.value = best
