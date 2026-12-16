@@ -1397,6 +1397,9 @@ onMounted(async () => {
     })
     if (disposed) return stage.destroy()
     renderer = stage
+    // iOS can drop the WebGL context under memory pressure; PixiJS restores its
+    // textures, but the frame on screen must be drawn again.
+    canvas.value!.addEventListener('webglcontextrestored', () => requestAnimationFrame(() => render(true)))
     prefetch()
   } catch { message('无法启动 WebGL，暂时显示静态封面') }
 })

@@ -43,7 +43,9 @@ const stageOffset = (stageWidth - 1080) / 2
 // Characters scale around this design point.
 const pivotX = 540, pivotY = 830
 // Atlases kept in memory: the current scene, up to four upcoming (MV mode), and spares.
-const cacheLimit = 7
+// Each is ~40 MB on the GPU; phones keep fewer (the current scene, its neighbours
+// and one spare) so iOS does not reclaim the page or the WebGL context.
+const cacheLimit = matchMedia('(pointer: coarse)').matches ? 4 : 7
 // While a song's intro plays, idle uploads only serve the scene on screen.
 let introRunning = false
 export function setIntroRunning(on: boolean) { introRunning = on }
