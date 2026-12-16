@@ -4,8 +4,11 @@ img, canvas { -webkit-touch-callout: none }
 input:focus:not(:focus-visible) { outline: none }
 /* A fixed page: no rubber-band scrolling of the whole app on iOS; the playlist,
    lyrics and sheets still scroll inside (overscroll-behavior: contain). */
-html { height: 100%; overflow: hidden; overscroll-behavior: none; transition: background-color .24s }
-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none }
+html { height: 100%; overflow: hidden; overscroll-behavior: none }
+/* <body> carries the paper colour (set from App.vue): iOS 26+ samples it for the status bar. */
+body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; transition: background-color .24s }
+/* iOS only: the fixed full-width strip the status bar takes its colour from (App.vue); drawers and sheets (z-index ≥ 5) cover it. */
+.status-edge { position: fixed; top: 0; left: 0; right: 0; height: 12px; z-index: 1; pointer-events: none }
 body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang SC', sans-serif }
 /* --left / --right: room taken by the desktop playlist sidebar and lyrics column; the player centers in between. */
 main { --edge: clamp(22px,3.3vw,64px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(240px,25.5vw,410px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: background .24s, color .24s; user-select: none }

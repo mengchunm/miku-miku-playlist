@@ -1122,12 +1122,31 @@ async function install() {
 watch(panel, value => { if (!value) installHelp.value = false })
 // The page colour also tints the browser bar (Android, Safari) and the home-screen app.
 const themeMeta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]')
-// iOS home-screen apps colour the status bar from this meta; a fresh element
-// makes WebKit pick up the change. The page behind it gets the same paper.
+// Status bar colour. iOS 26+ ignores theme-color and samples the page: the
+// top fixed element spanning ≥90% of the width (>10px deep), else <body>'s
+// background (WebKit LocalFrameView::fixedContainerEdges). So <body> and a
+// fixed strip at the top edge carry the paper colour. A colour change alone is
+// not always re-sampled; a short-lived fixed element forces it (as open-webui
+// does). Older iOS (≤18) and Android read the theme-color meta, refreshed by
+// replacing the element.
 let themeTag = themeMeta
+const statusEdge = ios && !embed ? document.body.appendChild(Object.assign(document.createElement('div'), { className: 'status-edge' })) : null
+statusEdge?.setAttribute('aria-hidden', 'true')
+let nudgeAt = 0, nudgeTimer = 0
+function nudgeStatusBar(paper: string) {
+  const wait = nudgeAt + 160 - performance.now()
+  clearTimeout(nudgeTimer)
+  if (wait > 0) { nudgeTimer = window.setTimeout(() => nudgeStatusBar(paper), wait); return }
+  nudgeAt = performance.now()
+  const probe = document.body.appendChild(document.createElement('div'))
+  probe.className = 'status-edge'
+  probe.style.backgroundColor = paper
+  requestAnimationFrame(() => requestAnimationFrame(() => probe.remove()))
+}
 watch(() => theme.value.paper, paper => {
   if (embed) return
-  document.documentElement.style.backgroundColor = paper
+  document.body.style.backgroundColor = paper
+  if (statusEdge) { statusEdge.style.backgroundColor = paper; nudgeStatusBar(paper) }
   if (!themeTag || themeTag.content === paper) return
   const next = themeTag.cloneNode() as HTMLMetaElement
   next.content = paper
