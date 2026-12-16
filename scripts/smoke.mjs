@@ -334,7 +334,7 @@ try {
       near(await audioTime(), 2 + 1, 'second line')
       assert.equal(await audioPaused(), true)
       assert.equal(await lines.nth(1).getAttribute('aria-current'), 'true')
-      assert.equal(await page.locator('.progress span').first().innerText(), '0:03')
+      assert.equal(await page.locator('.progress .times span').first().innerText(), '0:03')
       await lines.nth(0).click()
       near(await audioTime(), 0 + 1, 'first line')
       assert.equal(await lines.nth(0).getAttribute('aria-current'), 'true')

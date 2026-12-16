@@ -276,10 +276,12 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .progress.skinned:has(input:focus-visible) .bar { outline: 2px solid var(--time); outline-offset: calc(var(--u) * 26); border-radius: 4px }
 .bar { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none }
 .bar i { position: absolute; left: 0; width: 100%; top: calc(var(--u) * var(--strip-top)); height: calc(var(--u) * var(--strip-h)); background: 0 0 / 100% 100% no-repeat }
-.bar .done { clip-path: inset(-20% calc(100% - var(--frac) * 100%) -20% 0) }
-.bar .rest { clip-path: inset(-20% 0 -20% calc(var(--frac) * 100%)) }
+/* Compositor-only progress (App.vue paintBar): a sliding clip box, its image sliding back. */
+.bar .clip { position: absolute; left: 0; width: 100%; top: calc(var(--u) * var(--strip-top)); height: calc(var(--u) * var(--strip-h)); overflow: hidden; overflow-x: clip; overflow-y: visible; will-change: transform }
+.bar .clip > i { top: 0; height: 100%; will-change: transform }
+.bar .knob-track { position: absolute; left: 0; top: 0; width: 100%; height: 0; will-change: transform }
 .bar .buffer { clip-path: inset(-20% max(0%, calc(100% - var(--frac) * 100% - var(--u) * var(--buffer))) -20% calc(var(--frac) * 100%)) }
-.bar .knob { position: absolute; left: calc(var(--frac) * 100% - var(--u) * var(--knob-x)); top: calc(var(--u) * var(--knob-y)); width: calc(var(--u) * var(--knob-w)); height: calc(var(--u) * var(--knob-h)) }
+.bar .knob { position: absolute; left: calc(var(--u) * var(--knob-x) * -1); top: calc(var(--u) * var(--knob-y)); width: calc(var(--u) * var(--knob-w)); height: calc(var(--u) * var(--knob-h)) }
 /* Times: digits about 22 design px tall, their top 20 px below the bar's centre. */
 .progress.skinned .times { top: calc(50% + 2.25cqw); left: .55cqw; right: .55cqw; width: auto; font-size: 4.12cqw; line-height: 1; letter-spacing: -.02em; font-weight: 400; color: var(--time) }
 .progress.skinned .times span:last-child { color: var(--time-end) }

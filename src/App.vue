@@ -779,12 +779,43 @@ function toggleLock() {
 // something needs it: each MV frame (30/s), otherwise every 0.1 s.
 const progressEl = ref<HTMLElement>(), rangeEl = ref<HTMLInputElement>()
 let scrubbing = false
-function paintProgress(t: number) {
-  const frac = Math.min(1, Math.max(0, t / (duration.value || 1)))
-  progressEl.value?.style.setProperty('--frac', String(frac))
-  if (rangeEl.value && !scrubbing) rangeEl.value.value = String(t)
+// Skinned bars move on the compositor: the played / unplayed halves are clipped
+// by a sliding box whose content slides back by the same amount, and the knob
+// slides. Offsets are whole device pixels so nothing is resampled; no layout or
+// repaint per frame (clip-path and left did both, every frame).
+const barEl = ref<HTMLElement>()
+let barWidth = 0, lastFrac = 0
+const barObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+  barWidth = entries[0].contentRect.width
+  paintBar(lastFrac)
+}) : undefined
+watch(barEl, (el, old) => { if (old) barObserver?.unobserve(old); if (el) { barObserver?.observe(el); barWidth = el.getBoundingClientRect().width } })
+function paintBar(frac: number) {
+  lastFrac = frac
+  const bar = barEl.value
+  // Unskinned bars and the buffered stretch (scene 37) use --frac in CSS.
+  if (!bar || geometry.value?.buffer) progressEl.value?.style.setProperty('--frac', String(frac))
+  if (!bar) return
+  const dpr = devicePixelRatio || 1
+  const px = (x: number) => `translateX(${Math.round(x * dpr) / dpr}px)`
+  const played = frac * barWidth
+  for (const el of bar.children as HTMLCollectionOf<HTMLElement>) {
+    if (el.classList.contains('knob-track')) el.style.transform = px(played)
+    else if (el.classList.contains('done-clip')) { el.style.transform = px(played - barWidth); (el.firstElementChild as HTMLElement).style.transform = px(barWidth - played) }
+    else if (el.classList.contains('rest-clip')) { el.style.transform = px(played); (el.firstElementChild as HTMLElement).style.transform = px(-played) }
+  }
 }
-watch([time, duration, progressEl], () => { if (!scrubbing) paintProgress(audio.value?.currentTime ?? time.value) }, { flush: 'post' })
+function paintProgress(t: number) {
+  paintBar(Math.min(1, Math.max(0, t / (duration.value || 1))))
+}
+// The (invisible when skinned) range input only follows the 10 Hz time.
+watch([time, duration, progressEl, barEl], () => {
+  if (scrubbing) return
+  paintProgress(audio.value?.currentTime ?? time.value)
+  // Screen readers need it about once a second; each change costs a layout.
+  const v = String(Math.floor(time.value))
+  if (rangeEl.value && rangeEl.value.value !== v) rangeEl.value.value = v
+}, { flush: 'post' })
 // WebKit's currentTime advances in coarse steps; between steps the bar is
 // carried forward by the elapsed time (never more than 0.25 s ahead).
 let clockT = -1, clockAt = 0
@@ -917,8 +948,7 @@ let scrubRaf = 0, scrubTo = 0
 function scrub(e: Event) {
   scrubbing = true
   scrubTo = Number((e.target as HTMLInputElement).value)
-  const frac = Math.min(1, scrubTo / (duration.value || 1))
-  progressEl.value?.style.setProperty('--frac', String(frac))
+  paintBar(Math.min(1, scrubTo / (duration.value || 1)))
   if (!scrubRaf) scrubRaf = requestAnimationFrame(() => { scrubRaf = 0; if (scrubbing) time.value = scrubTo })
 }
 function endScrub() {
@@ -1391,13 +1421,13 @@ onUnmounted(() => {
         </button>
       </div>
       <div ref="progressEl" class="progress" :class="{ skinned: geometry, bold: timeStyle.bold, italic: timeStyle.italic, glow: timeStyle.glow, blur: timeStyle.blur, 'hide-end': timeStyle.hideEnd }" :style="progressStyle">
-        <div v-if="geometry && scene" class="bar" aria-hidden="true">
+        <div v-if="geometry && scene" ref="barEl" class="bar" aria-hidden="true">
           <i v-if="offsets" class="motion-line" :style="{ backgroundImage: `url(${skinFile(scene.id, 'line')})` }"/>
           <i v-else-if="scene.id === 30" class="pencil-line" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
-          <i v-else class="rest" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
+          <span v-else class="clip rest-clip"><i class="rest" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/></span>
           <i v-if="geometry.buffer" class="buffer" :style="{ backgroundImage: `url(${controlFile(scene.id, 'buffer')})` }"/>
-          <i v-if="!offsets && scene.id !== 30" class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/>
-          <img class="knob" :src="skinFile(scene.id, 'knob')" alt="">
+          <span v-if="!offsets && scene.id !== 30" class="clip done-clip"><i class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/></span>
+          <span class="knob-track"><img class="knob" :src="skinFile(scene.id, 'knob')" alt=""></span>
         </div>
         <input ref="rangeEl" type="range" min="0" :max="duration || 1" step="0.01" aria-label="播放进度" @input="scrub" @change="endScrub" @pointerup="endScrub" @pointercancel="endScrub" @blur="endScrub">
         <div class="times"><span>{{ stamp(time) }}</span><span>{{ stamp(duration) }}</span></div>
