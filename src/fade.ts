@@ -16,6 +16,9 @@ export function createFader(el: HTMLAudioElement) {
   })()
   let ctx: AudioContext | undefined, gain: GainNode | undefined
   let timer = 0, level = 1, done: (() => void) | undefined
+  // Backstop: playing, no fade running, yet not at full volume (a missed
+  // 'playing' event would otherwise leave the music silent).
+  el.addEventListener('timeupdate', () => { if (!el.paused && !timer && level < 1) void ramp(1, 200) })
 
   // Called from a tap (play / pause) so the context is allowed to start.
   function prepare() {
@@ -30,8 +33,15 @@ export function createFader(el: HTMLAudioElement) {
         ctx = new Context()
         gain = ctx.createGain()
         ctx.createMediaElementSource(el).connect(gain).connect(ctx.destination)
-        // An interruption (call, Siri) suspends the context; resume with the music.
+        // An interruption (call, Siri, lock screen) suspends the context while the
+        // element may keep playing: silence with a moving picture. Resume with the
+        // music, when the page is shown again, on the next tap, and whenever the
+        // context reports a change.
+        const revive = () => { if (ctx && ctx.state !== 'running' && !el.paused) ctx.resume().catch(() => {}) }
         el.addEventListener('play', () => { if (ctx?.state !== 'running') ctx?.resume().catch(() => {}) })
+        ctx.addEventListener('statechange', revive)
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) revive() })
+        addEventListener('pointerdown', revive, { passive: true })
       } catch { ctx = undefined; gain = undefined; return }
     }
     if (ctx.state !== 'running') ctx.resume().catch(() => {})
