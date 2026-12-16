@@ -1,0 +1,1074 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ChevronDown, ChevronsLeft, EllipsisVertical, Eye, EyeOff, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
+import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, type Scene, type Stage } from './stage'
+import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
+import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
+import Hibikase from './Hibikase.vue'
+import { bufferedAhead, keepWarm, preloadImages, setBusy, warmAudio, whenIdle } from './preload'
+import { asset } from './assets'
+import { TIMES, controlFile, cq, loadControls, type Box, type ControlManifest, type ToolName } from './controls'
+
+const audio = ref<HTMLAudioElement>()
+const canvas = ref<HTMLCanvasElement>()
+const files = ref<HTMLInputElement>()
+const listBox = ref<HTMLElement>()
+const panel = ref<'more' | ''>('')
+// 专注歌词 (top-left button, songs mode): desktop shrinks the card to the side and makes
+// the lyrics column the main area; phones open the full-screen lyrics.
+const focus = ref(false), loaded = ref(false)
+const notice = ref('')
+let timer = 0
+function message(text: string) {
+  notice.value = text
+  clearTimeout(timer)
+  timer = window.setTimeout(() => notice.value = '', 2600)
+}
+// ?embed=1 is the live preview inside admin.html: no sidebar, no Media Session,
+// preferences are read but never written, and the scene is picked by postMessage.
+const embed = new URLSearchParams(location.search).get('embed') === '1'
+function store(key: string, value: string) {
+  if (embed) return
+  try { localStorage.setItem(key, value) } catch { /* session only */ }
+}
+function stored(key: string) {
+  try { return localStorage.getItem(key) } catch { return null /* private browsing */ }
+}
+// The global layout is edited in admin.html (src/layout.ts); a storage event applies its changes here.
+const layout = reactive<Layout>(readLayout())
+// Desktop layout (`wide`): playlist sidebar on the left, lyrics column on the right.
+// It is used from 1000 px wide on any screen, and from 640 px on screens driven by
+// a mouse or trackpad, so a smaller desktop browser window still counts as desktop.
+// Touch screens below 1000 px and windows under 420 px tall get the phone layout:
+// sidebar drawer and a single lyric line.
+// `roomy` (>= 1100 px): the open sidebar takes its own column. Narrower desktop
+// windows keep the lyrics column and float the sidebar over the player instead,
+// closed by default.
+const wideQuery = matchMedia('(min-width: 1000px), (hover: hover) and (pointer: fine) and (min-width: 640px)')
+const shortQuery = matchMedia('(max-height: 419px)')
+const roomyQuery = matchMedia('(min-width: 1100px)')
+const wide = ref(false), roomy = ref(false)
+function measure() {
+  wide.value = wideQuery.matches && !shortQuery.matches
+  roomy.value = wide.value && roomyQuery.matches
+}
+measure()
+// The user's choice is remembered for roomy windows only; elsewhere the sidebar starts closed.
+const sidebarKey = 'miku-sidebar'
+const sidebarDefault = () => !embed && roomy.value && stored(sidebarKey) !== 'closed'
+const sidebarOpen = ref(sidebarDefault())
+watch([wide, roomy], () => { sidebarOpen.value = sidebarDefault() })
+function toggleSidebar() {
+  if (embed) return
+  // From 隐藏界面 the list button brings the interface back with the list open.
+  if (clean.value) { clean.value = false; sidebarOpen.value = true; return }
+  sidebarOpen.value = !sidebarOpen.value
+  panel.value = ''
+  if (roomy.value) store(sidebarKey, sidebarOpen.value ? 'open' : 'closed')
+}
+// MV mode plays playlist.m4a against the 39-second MV; songs mode plays one
+// song per scene from public/songs.json.
+type Mode = 'mv' | 'songs'
+const modeKey = 'miku-mode'
+// Songs mode by default (lyrics and likes live there); a stored choice wins.
+const mode = ref<Mode>(stored(modeKey) === 'mv' ? 'mv' : 'songs')
+
+// `src` is null for songs whose audio was not downloaded. `scene` is the scene
+// shown while the track plays in songs mode.
+// `title` is the Japanese name; `titleZh` the Chinese one, shown when admin.html sets 日文 + 中文.
+interface Track { key: string, title: string, titleZh?: string, artist: string, src: string | null, scene: number, duration?: number, lyrics?: string | null, lyricOffset?: number, liked: boolean }
+// One entry of public/songs.json, written by scripts/fetch_songs.py; `lyrics` by scripts/fetch_lyrics.py.
+interface SongEntry { scene: number, title: string, title_ja?: string, title_zh?: string, artist: string, duration: number, file: string | null, lyrics?: string | null, lyric_offset?: number }
+const mvTrack = reactive<Track>({ key: 'mv', title: 'Miku Miku Playlist v3.9', artist: '', src: asset('playlist.m4a'), scene: 0, liked: false })
+const catalog = reactive<Track[]>([])
+const titleLang = ref(readTitleLang())
+// The Chinese name when it is shown and differs from the Japanese one.
+// Playlist titles stay on one line; hovering a row scrolls a title that does not fit.
+function marquee(event: Event) {
+  const title = (event.target as HTMLElement).closest('.item')?.querySelector<HTMLElement>('.title')
+  if (!title) return
+  const over = title.scrollWidth - title.clientWidth
+  title.style.setProperty('--shift', over > 1 ? `-${over + 4}px` : '0px')
+  title.style.setProperty('--marquee', `${Math.max(2.5, over / 25)}s`)
+  title.classList.toggle('overflowing', over > 1)
+}
+function zh(item: Track) { return titleLang.value === 'ja-zh' && item.titleZh && item.titleZh !== item.title ? item.titleZh : '' }
+function fullTitle(item: Track) { return zh(item) ? `${item.title}（${zh(item)}）` : item.title }
+function songOf(scene: number) { return catalog.find(item => item.scene === scene) }
+// Imported local files; they belong to both queues and are bound to the scene shown when imported.
+const imported = reactive<Track[]>([])
+const queue = computed(() => mode.value === 'mv' ? [mvTrack, ...imported] : [...catalog, ...imported])
+const track = ref<Track>(mvTrack)
+
+// Likes (the heart). Songs from songs.json are remembered in localStorage by scene
+// number; likes of imported files last for the session. In MV mode the heart likes
+// the song of the scene on screen.
+const likedKey = 'miku-liked'
+const likedScenes = new Set<number>((() => {
+  try { const v = JSON.parse(stored(likedKey) || '[]'); return Array.isArray(v) ? v.filter(Number.isInteger) : [] } catch { return [] }
+})())
+watch(() => catalog.filter(item => item.liked).map(item => item.scene).join(','), list => {
+  if (catalog.length) store(likedKey, JSON.stringify(list ? list.split(',').map(Number) : []))
+})
+const likedTracks = computed(() => [...catalog, ...imported].filter(item => item.liked && item.src))
+// Set by the 已点赞的歌曲 entry: previous / next / auto-advance stay within the liked
+// songs. Picking any song from the list returns to the whole list.
+const likedOnly = ref(false)
+const playOrder = computed(() => mode.value === 'songs' && likedOnly.value ? likedTracks.value : queue.value)
+const time = ref(0), duration = ref(39), playing = ref(false)
+// Play order. Songs mode: 'list' loops the list, 'one' repeats the song, 'shuffle'
+// picks a random playable song (上一首 goes back through the shuffle history).
+// MV mode: mvLoop repeats the 39-second MV (or the imported track).
+type Order = 'list' | 'one' | 'shuffle'
+const orderKey = 'miku-order'
+const orders: [Order, string][] = [['list', '列表循环'], ['one', '单曲循环'], ['shuffle', '随机播放']]
+const order = ref<Order>(orders.map(([value]) => value).find(value => value === stored(orderKey)) ?? 'list')
+watch(order, value => store(orderKey, value))
+const mvLoop = ref(true)
+const repeat = computed(() => mode.value === 'mv' ? mvLoop.value : order.value === 'one')
+let shuffleHistory: Track[] = []
+// The next random song is picked ahead of time so it can be preloaded.
+let shuffleNext: Track | undefined
+function shuffled() {
+  const list = playOrder.value.filter(item => item.src && item !== track.value)
+  const pick = shuffleNext && list.includes(shuffleNext) ? shuffleNext : list[Math.floor(Math.random() * list.length)]
+  shuffleNext = undefined
+  return pick
+}
+// The song 下一首 / auto-advance will play (songs mode), for preloading.
+function upcomingTrack(): Track | undefined {
+  if (mode.value !== 'songs') return
+  if (order.value === 'shuffle') {
+    const list = playOrder.value.filter(item => item.src && item !== track.value)
+    if (!shuffleNext || !list.includes(shuffleNext)) shuffleNext = list[Math.floor(Math.random() * list.length)]
+    return shuffleNext
+  }
+  return neighbor(1, true)
+}
+async function loadSongs() {
+  const response = await fetch(asset('songs.json'))
+  if (!response.ok) throw new Error(`songs ${response.status}`)
+  const list: SongEntry[] = await response.json()
+  catalog.push(...list.map(song => ({ key: `song-${song.scene}`, title: song.title_ja || song.title, titleZh: song.title_zh, artist: song.artist,
+    src: song.file && asset(song.file), scene: song.scene, duration: song.duration,
+    lyrics: song.lyrics && asset(song.lyrics), lyricOffset: song.lyric_offset ?? 0, liked: likedScenes.has(song.scene) })))
+}
+
+// Synced lyrics (public/lyrics/NN.json), songs mode only: a column right of the
+// player on desktop; on phones one line below the controls that opens a full-screen list.
+// lyricMode: 'both' = original + Chinese translation, 'main' = original only,
+// 'tr' = translation only (lines without one show the original).
+type LyricMode = 'both' | 'main' | 'tr' | 'off'
+const lyricKey = 'miku-lyrics'
+const lyricModes: LyricMode[] = ['both', 'main', 'tr', 'off']
+const lyricLabels: Record<LyricMode, string> = { both: '双语', main: '仅原文', tr: '仅翻译', off: '关闭' }
+const lyricMode = ref<LyricMode>(lyricModes.find(item => item === stored(lyricKey)) ?? 'both')
+watch(lyricMode, value => store(lyricKey, value))
+const lyrics = ref<LyricLine[]>([])
+const lyricsLoading = ref(false)
+let lyricRequest = 0
+async function loadLyrics(src?: string | null) {
+  const request = ++lyricRequest
+  lyrics.value = []
+  lyricsLoading.value = !!src
+  if (!src) return
+  try {
+    const response = await fetch(src)
+    const data = response.ok ? await response.json() : undefined
+    if (request === lyricRequest) lyrics.value = data?.lines ?? []
+  } catch { /* lyrics are optional */ } finally {
+    if (request === lyricRequest) lyricsLoading.value = false
+  }
+}
+// Song name and credits above the lyrics. songs.json `artist` lists the producer(s)
+// first, then the singers (scripts/clean_lyrics.py).
+const SINGERS = ['初音ミク', '鏡音リン', '巡音ルカ', 'GUMI', 'ARuFa']
+const lyricHead = computed<LyricHead | undefined>(() => {
+  const item = track.value
+  if (!item || item === mvTrack) return
+  const names = item.artist.split(',').map(name => name.trim()).filter(Boolean)
+  const rows: [string, string][] = []
+  const makers = names.filter(name => !SINGERS.includes(name)), singers = names.filter(name => SINGERS.includes(name))
+  if (makers.length) rows.push(['作曲', makers.join(' / ')])
+  if (singers.length) rows.push(['演唱', singers.join(' / ')])
+  return { title: item.title, zh: item.titleZh && item.titleZh !== item.title ? item.titleZh : undefined, rows }
+})
+const showLyrics = computed(() => mode.value === 'songs' && lyricMode.value !== 'off')
+// 隐藏界面 (settings): only the card, its controls and ⋮ stay; the playlist, lyrics and the
+// MV / 歌单 switch are hidden until it is turned off again in the settings (miku-clean).
+const cleanKey = 'miku-clean'
+const clean = ref(stored(cleanKey) === '1')
+watch(clean, value => { store(cleanKey, value ? '1' : '0'); if (value) { focus.value = false; lyricsOpen.value = false } })
+const lyricsColumn = computed(() => wide.value && showLyrics.value && !clean.value)
+// The phone's full-screen lyrics layer.
+const lyricsOpen = ref(false)
+watch(() => showLyrics.value && !wide.value, shown => { if (!shown) lyricsOpen.value = false })
+// Index of the last line whose time has passed; -1 before the first line. Lyrics are timed
+// against the NetEase audio; lyricOffset shifts them for audio from elsewhere (fetch_pv.py).
+const lyricIndex = computed(() => {
+  const list = lyrics.value, t = time.value - (track.value.lyricOffset ?? 0) + .15
+  let low = 0, high = list.length - 1, found = -1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    if (list[mid].t <= t) { found = mid; low = mid + 1 } else high = mid - 1
+  }
+  return found
+})
+// The phone's single line: the last line fades out after 10 s, since some PV audio
+// runs on past the lyrics (scene 5). The full lists keep it highlighted.
+const lyric = computed(() => {
+  if (!showLyrics.value) return undefined
+  const line = lyrics.value[lyricIndex.value]
+  const last = lyricIndex.value === lyrics.value.length - 1
+  return line && !(last && time.value - (track.value.lyricOffset ?? 0) - line.t > 10) ? line : undefined
+})
+function seekLyric(line: LyricLine) { seekTo(line.t + (track.value.lyricOffset ?? 0)) }
+
+// MV mode shows scene floor(currentTime) (one scene per second, as in the
+// original video). A locked scene loops its 30 frames regardless of time.
+// Songs mode shows the current song's scene (songScene).
+const scenes = ref<Scene[]>([])
+const locked = ref(false), lockedIndex = ref(0), songScene = ref(0)
+const index = computed(() => {
+  const last = Math.max(0, scenes.value.length - 1)
+  if (mode.value === 'songs') return Math.min(songScene.value, last)
+  if (locked.value) return Math.min(lockedIndex.value, last)
+  return Math.min(last, Math.max(0, Math.floor(time.value)))
+})
+const scene = computed<Scene | undefined>(() => scenes.value[index.value])
+// Progress bar and buttons cut out of the video for each scene (src/controls.ts,
+// scripts/build_controls.py). Without the manifest the plain controls are shown.
+const controlSet = ref<ControlManifest>({})
+const geometry = computed(() => scene.value ? controlSet.value[scene.value.id] : undefined)
+const offsets = computed(() => geometry.value?.offsets)
+const motionStyle = computed(() => offsets.value && ({
+  '--cell': `${frame.value * 100 / (offsets.value.length - 1)}%`,
+  '--sheet': `${offsets.value.length * 100}%`,
+}))
+function skinFile(id: number, name: string) {
+  return controlFile(id, offsets.value ? name + '-loop' : name)
+}
+const timeStyle = computed(() => (scene.value && TIMES[scene.value.id]) || {})
+// The cover starts 6.5% of the player's height (1.56 x its width) from the top.
+const ART_TOP = 6.5 * 1.56
+const at = (px: number) => `calc(${ART_TOP}cqw + ${cq(px)})`
+const progressStyle = computed(() => {
+  const style: Record<string, string | number> = { width: `${layout.progress}%`, '--frac': Math.min(1, time.value / (duration.value || 1)) }
+  const g = geometry.value
+  if (!g) return style
+  const k = g.knob
+  return { ...style, top: at(g.bar), '--u': `calc(${layout.progress}cqw / 728)`,
+    '--strip-top': g.strip.y - g.bar, '--strip-h': g.strip.h,
+    '--buffer': (g.buffer ?? 0) + k.r, '--knob-x': k.x - k.left, '--knob-y': k.top - g.bar, '--knob-w': k.w, '--knob-h': k.h,
+    '--time': timeStyle.value.color ?? scene.value?.ink ?? 'currentColor',
+    '--time-end': timeStyle.value.end ?? timeStyle.value.color ?? scene.value?.ink ?? 'currentColor' }
+})
+// A button is drawn at its place in the video; its hit area is at least 80 design px.
+function buttonStyle(box: Box) {
+  const w = Math.max(box.w, 80), h = Math.max(box.h, 80)
+  return { left: cq(box.x + box.w / 2 - w / 2), top: at(box.y + box.h / 2 - h / 2), width: cq(w), height: cq(h), '--img-w': cq(box.w), '--img-h': cq(box.h) }
+}
+// Playlist / like / add icons cut out of the video, at their place in it. Icons
+// the artwork hides in the video use scene 0's place and the plain icon.
+function tool(name: ToolName) { return geometry.value?.tools?.[name] }
+function toolStyle(name: ToolName) {
+  const box = tool(name) ?? controlSet.value[0]?.tools?.[name]
+  return box ? buttonStyle(box) : {}
+}
+// The icon as a background (animated ones step through their frames); a liked
+// heart shows its filled version, or the icon's shape in pink.
+function iconStyle(name: ToolName, liked = false) {
+  const icon = tool(name)!
+  if (icon.scribbleFrames) return {
+    width: cq(icon.w), height: cq(icon.h),
+    backgroundImage: `url(${skinFile(scene.value!.id, 'heart-scribble')})`,
+    backgroundSize: `${icon.scribbleFrames * 100}% 100%`,
+    backgroundPositionX: inkFrame.value === null
+      ? (liked ? '100%' : '0%')
+      : `${inkFrame.value * 100 / (icon.scribbleFrames - 1)}%`,
+  }
+  const on = liked && icon.liked === 'fill' ? '-on' : ''
+  const url = `url(${skinFile(scene.value!.id, `${name}${icon.frames ? '-anim' : ''}${on}`)})`
+  const size = icon.frames ? `${icon.frames * 100}% 100%` : '100% 100%'
+  const style: Record<string, string | number> = { width: cq(icon.w), height: cq(icon.h), '--frames': icon.frames ?? 1 }
+  if (icon.liked === 'bleed') style['--heart'] = url
+  if (icon.liked === 'water') Object.assign(style, { '--fill': `url(${skinFile(scene.value!.id, 'heart-fill')})`, '--ih': cq(icon.h), backgroundImage: url, backgroundSize: '100% 100%' })
+  if (icon.liked === 'stripes') return { ...style, backgroundImage: `url(${skinFile(scene.value!.id, 'heart-off-anim')})`, backgroundSize: `${icon.frames! * 100}% 100%`, '--on': url, '--size': `${icon.frames! * 100}% 100%` }
+  if (icon.liked === 'censor') return { ...style, '--cover-square': url }
+  if (icon.liked === 'drain') return { ...style, backgroundImage: url, backgroundSize: '100% 100%', '--blood': `url(${skinFile(scene.value!.id, 'heart-blood')})`, '--dots': `url(${skinFile(scene.value!.id, 'heart-dots')})`, '--ih': cq(icon.h) }
+  if (icon.liked === 'reveal' || icon.liked === 'fillin') return { ...style, backgroundImage: `url(${skinFile(scene.value!.id, 'heart-off')})`, backgroundSize: '100% 100%', '--on': url }
+  if (liked && icon.liked === 'tint') Object.assign(style, icon.tintColor ? { '--tint': icon.tintColor } : {}, { maskImage: url, WebkitMaskImage: url, maskSize: size, WebkitMaskSize: size })
+  else Object.assign(style, { backgroundImage: url, backgroundSize: offsets.value ? '100% var(--sheet)' : size, backgroundPositionY: offsets.value ? 'var(--cell)' : '0%' })
+  return style
+}
+// Text colour for the sidebar, lyrics and song name: the scene's ink when it reads
+// well on the scene's paper (WCAG contrast >= 4.5), else black or white, whichever
+// contrasts more. The player controls keep the original ink.
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+  return .2126 * r + .7152 * g + .0722 * b
+}
+function contrast(a: string, b: string) {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m)
+  return (x + .05) / (y + .05)
+}
+const readable = computed(() => {
+  const paper = theme.value.paper, ink = theme.value.ink
+  if (contrast(ink, paper) >= 4.5) return ink
+  return contrast('#000000', paper) >= contrast('#ffffff', paper) ? '#111316' : '#ffffff'
+})
+const songFrame = ref(29)
+const looping = ref(false)
+const loopScene = computed(() => {
+  const current = scene.value
+  if (mode.value !== 'songs' || !current?.loop) return
+  return { ...current, ...current.loop, atlasSuffix: '-loop' }
+})
+const frame = computed(() => {
+  if (mode.value === 'songs') return songFrame.value
+  return locked.value && !playing.value ? scene.value?.still ?? 0 : Math.floor(time.value * 30) % 30
+})
+
+let renderer: Stage | undefined
+let raf = 0, disposed = false
+function render(force = false) {
+  if (!renderer || !scene.value) return
+  // Keep the original source frame number for the synchronized control sheets.
+  const loop = loopScene.value
+  if (looping.value && loop && renderer.draw(loop, frame.value - loop.first, layout, force)) {
+    loaded.value = true
+    return
+  }
+  // Fall back to the original atlas if the loop is still loading.
+  const shift = mode.value === 'songs' ? offsets.value?.[frame.value] : 0
+  const position = shift ? { ...layout, x: layout.x + shift * layout.character / 100 } : layout
+  const current = activeArt.value ?? scene.value
+  // Keep the current frame visible during a live toggle if the other atlas is loading.
+  loaded.value = renderer.draw(current, frame.value, position, force)
+    || (loaded.value && !!current.likedAtlas)
+}
+
+// Songs mode: every song switch plays the scene's 30 frames once at 30 fps on
+// the wall clock, then holds unless the scene loops. Frame 0 starts when the
+// atlas is on screen; until then the thumbnail is shown. Pausing, seeking and
+// layout changes only redraw the current frame.
+let intro: 'waiting' | 'running' | 'done' = 'done'
+let introStart = 0, introRaf = 0, introFrom = 0
+// Set when a song is loaded without playing: the intro runs on its first play.
+let introOnPlay = false
+function rest() { return scene.value ? holdFrame(scene.value) : 29 }
+// Plays the scene's frames from `from` (default: the whole switch animation) to the hold frame.
+function replay(from = 0) {
+  cancelAnimationFrame(introRaf)
+  swaying.value = false
+  looping.value = false
+  intro = 'waiting'
+  introFrom = from
+  songFrame.value = from
+  introRaf = requestAnimationFrame(animate)
+}
+function animate(now: number) {
+  introRaf = 0
+  if (mode.value !== 'songs') { intro = 'done'; return }
+  if (intro === 'waiting') {
+    render()
+    if (!loaded.value) return // the stage's onReady resumes
+    intro = 'running'
+    introStart = now - introFrom * 1000 / 30
+  }
+  const n = Math.floor((now - introStart) * 30 / 1000)
+  const loop = loopScene.value
+  if (n < 30 || loop) {
+    looping.value = n >= 30
+    songFrame.value = n >= 30 && loop ? loop.first + (n - 30) % (loop.last - loop.first + 1) : n
+    introRaf = requestAnimationFrame(animate)
+  } else {
+    songFrame.value = rest()
+    intro = 'done'
+    swaying.value = false
+  }
+}
+function showScene(i: number, animated: boolean) {
+  looping.value = false
+  songScene.value = i
+  introOnPlay = !animated
+  if (animated) return replay()
+  cancelAnimationFrame(introRaf)
+  intro = 'done'
+  songFrame.value = rest()
+}
+
+// Phones keep fewer decoded atlases (each is tens of MB once decoded).
+const coarse = matchMedia('(pointer: coarse)').matches
+function prefetch() {
+  const list = scenes.value
+  if (!renderer || !list.length) return
+  // MV mode changes scene every second: keep more of the next seconds loaded. Songs
+  // mode: the scenes of the next and previous songs in play order.
+  const ahead = mode.value === 'mv'
+    ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
+    : [upcomingTrack(), neighbor(-1, true)].map(item => item && list[item.scene]).filter((s): s is Scene => !!s)
+  const upcoming = ahead.map(next => next.likedAtlas && songOf(next.id)?.liked ? likedArt(next) : next)
+  preloadControls(ahead.map(s => s.id))
+  if (loopScene.value) upcoming.unshift(loopScene.value)
+  const current = activeArt.value ?? list[index.value]
+  if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? list[index.value] : likedArt(current))
+  renderer.want(current, upcoming)
+}
+// Control images (buttons, icons, progress bar) of the current scene first, then the
+// upcoming ones; all of them once the page is idle.
+function sceneFiles(id: number) {
+  return (controlSet.value[id]?.files ?? []).map(name => asset(`controls/${name}`))
+}
+function preloadControls(ids: number[]) { preloadImages(ids.flatMap(sceneFiles)) }
+watch([() => scene.value?.id, controlSet], ([id]) => { if (id !== undefined) preloadImages(sceneFiles(id), true) })
+// Scrolls the sidebar's current item into view if it is not.
+function revealCurrent(smooth: boolean) {
+  const box = listBox.value, item = box?.querySelector<HTMLElement>('[aria-current=true]')
+  if (!box || !item) return
+  const top = item.offsetTop, bottom = top + item.offsetHeight
+  if (top >= box.scrollTop && bottom <= box.scrollTop + box.clientHeight) return
+  box.scrollTo({ top: top - (box.clientHeight - item.offsetHeight) / 2, behavior: smooth ? 'smooth' : 'instant' })
+}
+watch([index, track, mode], () => revealCurrent(true), { flush: 'post' })
+watch(sidebarOpen, open => { if (open) revealCurrent(false) }, { flush: 'post' })
+watch([frame, looping], () => render())
+watch([offsets, mode], () => render(true))
+watch(layout, () => render(true))
+// The phone drawer closes once something is picked.
+function closeDrawer() { if (!wide.value) sidebarOpen.value = false }
+// Between 1000 and 1100 px the list floats over the player and can cover its list
+// button: a click outside it or Escape closes it (as does its own collapse button).
+const floatingList = computed(() => wide.value && !roomy.value && sidebarOpen.value)
+function choose(i: number) {
+  panel.value = ''
+  closeDrawer()
+  if (mode.value === 'songs') {
+    const song = catalog.find(item => item.scene === i)
+    if (song?.src) return load(song, true)
+    showScene(i, true)
+    message(song ? `「${song.title}」没有音频，只切换画面` : '这个场景没有对应歌曲')
+  } else if (locked.value) lockedIndex.value = i
+  else seekTo(i)
+}
+// Songs from songs.json behave like their scene; imported files and the MV track just play.
+function pick(item: Track) {
+  likedOnly.value = false
+  if (catalog.includes(item)) return choose(item.scene)
+  closeDrawer()
+  load(item, true)
+}
+const likeTarget = computed<Track | undefined>(() => track.value === mvTrack ? (scene.value && songOf(scene.value.id)) || undefined : track.value)
+// Only clicks move the pen. On song changes use the saved endpoint immediately.
+const inkFrame = ref<number | null>(null)
+// ダーリンダンス: the sleeve pink and the original scene background, timed to the drip.
+// Use the same frame on reversal, including when clicked mid-animation.
+const theme = computed(() => {
+  const s = scene.value
+  if (s?.id !== 34) return { paper: s?.bg ?? '#fcfcfc', ink: s?.ink ?? '#111316' }
+  const last = (tool('heart')?.scribbleFrames ?? 65) - 1
+  const p = inkFrame.value === null ? Number(!!likeTarget.value?.liked) : inkFrame.value / last
+  const t = p*p*(3-2*p)
+  const paper = '#' + [252, 183, 225].map((c, i) => {
+    const target = parseInt(s.bg.slice(1 + 2*i, 3 + 2*i), 16)
+    return Math.round(c + (target - c)*t).toString(16).padStart(2, '0')
+  }).join('')
+  return { paper, ink: '#ffffff' }
+})
+let inkRaf = 0
+function stopInk() {
+  cancelAnimationFrame(inkRaf)
+  inkFrame.value = null
+}
+function likedArt(s: Scene): Scene { return { ...s, atlasSuffix: '-liked' } }
+const activeArt = computed(() => {
+  const s = scene.value
+  return s?.likedAtlas && likeTarget.value?.liked ? likedArt(s) : s
+})
+function thumb(s: Scene, liked?: boolean) {
+  return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')
+}
+watch([activeArt, mode], ([current], [previous]) => {
+  if (current?.id !== previous?.id) loaded.value = false
+  prefetch()
+  render()
+})
+watch([scene, likeTarget], stopInk)
+onUnmounted(stopInk)
+
+function drawInk(liked: boolean, frames: number, ms = 1500) {
+  const last = frames - 1
+  const start = inkFrame.value ?? (liked ? 0 : last)
+  const end = liked ? last : 0
+  stopInk()
+  if (start === end || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  // Reverse from the displayed cell at the same speed, never between cells.
+  const began = performance.now()
+  inkFrame.value = start
+  function advance(now: number) {
+    const steps = Math.floor(Math.max(0, now - began) * last / ms)
+    if (steps >= Math.abs(end - start)) {
+      inkFrame.value = null
+      return
+    }
+    inkFrame.value = start + (liked ? steps : -steps)
+    inkRaf = requestAnimationFrame(advance)
+  }
+  inkRaf = requestAnimationFrame(advance)
+}
+
+// A heart with liked 'bleed' (ヒバナ) shakes the whole player when it is liked.
+const hit = ref(false)
+// While the like replays the swing, the player follows the cover's pan; afterwards it springs back.
+const swaying = ref(false)
+const sway = computed(() => {
+  const recoil = tool('heart')?.recoil
+  if (!swaying.value || !recoil || mode.value !== 'songs') return '0px'
+  // % of the player's own width (728 design px), like cq() inside it.
+  const px = recoil.sway[Math.min(recoil.sway.length - 1, Math.max(0, frame.value - recoil.from))]
+  return `${(px / 7.28).toFixed(3)}%`
+})
+let hitTimer = 0
+function toggleLike() {
+  const item = likeTarget.value
+  if (!item) return
+  item.liked = !item.liked
+  const frames = tool('heart')?.scribbleFrames
+  if (frames) drawInk(item.liked, frames, tool('heart')?.scribbleMs)
+  if (item.liked && tool('heart')?.replayCover && mode.value === 'songs' && intro === 'done' && !loopScene.value) replay(0)
+  if (item.liked && tool('heart')?.liked === 'bleed') {
+    // The recoil also replays the scope's last swing from the switch animation.
+    const recoil = tool('heart')?.recoil
+    if (recoil && mode.value === 'songs' && intro === 'done' && !loopScene.value) {
+      replay(recoil.from)
+      swaying.value = true
+    }
+    clearTimeout(hitTimer)
+    hit.value = false
+    requestAnimationFrame(() => { hit.value = true })
+    hitTimer = window.setTimeout(() => { hit.value = false }, 600)
+  }
+}
+// 已点赞的歌曲: plays the liked songs from the first one, in list order.
+function playLiked() {
+  const list = likedTracks.value
+  if (!list.length) return message('还没有点赞的歌曲，点播放器上的红心即可添加')
+  closeDrawer()
+  if (mode.value !== 'songs') { mode.value = 'songs'; store(modeKey, 'songs') }
+  likedOnly.value = true
+  load(list[0], true)
+}
+function toggleLock() {
+  if (!locked.value) lockedIndex.value = index.value
+  locked.value = !locked.value
+}
+function sync() {
+  time.value = audio.value!.currentTime
+  if (Date.now() - savedAt > 2000) saveResume()
+}
+// Resume after a reload: mode, track and position (miku-resume). Imported local
+// files cannot come back after a reload, so they are not remembered.
+const resumeKey = 'miku-resume'
+interface Resume { mode: Mode, key: string, t: number, liked?: boolean }
+let savedAt = 0, restoring = false
+function saveResume() {
+  if (embed || restoring || !audio.value) return
+  savedAt = Date.now()
+  const item = track.value
+  if (item.key.startsWith('local-')) return
+  store(resumeKey, JSON.stringify({ mode: mode.value, key: item.key, t: Math.round(audio.value.currentTime * 10) / 10, liked: likedOnly.value || undefined } satisfies Resume))
+}
+function readResume(): Resume | undefined {
+  try { const v = JSON.parse(stored(resumeKey) || 'null'); return v && typeof v.key === 'string' && Number.isFinite(v.t) ? v : undefined } catch { return undefined }
+}
+// Seeks the freshly loaded track to t once its metadata is known.
+function resumeAt(t: number) {
+  const a = audio.value!
+  if (!(t > 1)) { restoring = false; return }
+  restoring = true
+  const go = () => {
+    restoring = false
+    if (!Number.isFinite(a.duration) || t < a.duration - 2) { a.currentTime = t; time.value = t; updatePosition() }
+    saveResume()
+  }
+  if (a.readyState >= 1) go()
+  else a.addEventListener('loadedmetadata', go, { once: true })
+}
+function tick() {
+  sync()
+  if (!audio.value!.paused) raf = requestAnimationFrame(tick)
+}
+let warmTimer = 0
+// Once the current song has a good lead (or is fully loaded), buffer the start of the
+// next one so switching starts at once; before that it would only compete for bandwidth.
+function scheduleWarm() {
+  clearTimeout(warmTimer)
+  warmTimer = window.setTimeout(() => {
+    const a = audio.value
+    if (!a || a.paused) return
+    const ahead = bufferedAhead(a)
+    if (ahead >= 40 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
+    else scheduleWarm()
+  }, 2000)
+}
+function started() {
+  // Background loading resumes a moment after the sound starts.
+  setTimeout(() => setBusy(false), 1500)
+  scheduleWarm()
+  playing.value = true
+  cancelAnimationFrame(raf)
+  tick()
+  setPlaybackState('playing')
+  if (introOnPlay) {
+    introOnPlay = false
+    if (mode.value === 'songs') replay()
+  }
+}
+function paused() {
+  saveResume()
+  playing.value = false
+  cancelAnimationFrame(raf)
+  setPlaybackState('paused')
+}
+function play() {
+  audio.value!.play().catch(error => { if (error.name !== 'AbortError') message('无法播放，请检查音频格式') })
+}
+function toggle() { if (audio.value!.paused) play(); else audio.value!.pause() }
+// Seeking keeps the play/pause state; time and lyrics update at once.
+function seekTo(t: number) {
+  const a = audio.value!
+  a.currentTime = Math.max(0, Number.isFinite(a.duration) ? Math.min(a.duration, t) : t)
+  sync()
+  updatePosition()
+}
+function seek(e: Event) { seekTo(Number((e.target as HTMLInputElement).value)) }
+function stamp(t: number) { return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` }
+function load(next: Track, autoplay: boolean) {
+  if (!next.src) return
+  // Returning from local audio restores the MV timeline without a lock button.
+  if (next === mvTrack && !embed) locked.value = false
+  track.value = next
+  time.value = 0
+  duration.value = next.duration ?? 0
+  loadLyrics(next.lyrics)
+  // The new song gets the connection: a warm-up of another song stops, background
+  // image loading waits until it can play.
+  keepWarm(next.src)
+  setBusy(true)
+  audio.value!.src = next.src
+  panel.value = ''
+  if (mode.value === 'songs') showScene(next.scene, autoplay)
+  if (autoplay) play()
+  saveResume()
+}
+// The playable track `delta` steps away in the queue, skipping songs without audio.
+function neighbor(delta: number, wrap: boolean) {
+  const list = playOrder.value, n = list.length
+  let at = list.indexOf(track.value)
+  // The current track is not in the list (e.g. un-liked while playing the liked
+  // songs): continue from where it sits in the whole list.
+  const outside = at < 0 && n > 0
+  if (outside) {
+    const full = queue.value, here = full.indexOf(track.value)
+    const after = list.findIndex(item => full.indexOf(item) > here)
+    at = (after < 0 ? n : after) - (delta > 0 ? 1 : 0)
+  }
+  for (let k = 1; k < n + (outside ? 1 : 0); k++) {
+    const i = at + delta * k
+    if (!wrap && (i < 0 || i >= n)) return
+    const item = list[(i % n + n) % n]
+    if (item.src) return item
+  }
+}
+const sceneSteps = computed(() => mode.value === 'mv' && queue.value.length === 1)
+function step(delta: number) {
+  if (sceneSteps.value) {
+    if (scenes.value.length) choose((index.value + delta + scenes.value.length) % scenes.value.length)
+    return
+  }
+  if (mode.value === 'songs' && order.value === 'shuffle') {
+    const next = delta > 0 ? shuffled() : shuffleHistory.pop() ?? neighbor(-1, true)
+    if (next && delta > 0) shuffleHistory.push(track.value)
+    if (next) load(next, true)
+    return
+  }
+  const next = neighbor(delta, true)
+  if (next) load(next, true)
+}
+function setMode(next: Mode) {
+  if (mode.value === next) return
+  if (next === 'songs' && !catalog.length) return message('歌单加载失败')
+  const resume = !audio.value!.paused, at = index.value
+  mode.value = next
+  panel.value = ''
+  likedOnly.value = false
+  store(modeKey, next)
+  if (next === 'mv') {
+    // Continue the MV from the second of the scene that was on screen.
+    load(mvTrack, resume)
+    audio.value!.currentTime = time.value = at
+    return
+  }
+  const song = catalog.find(item => item.scene === at)
+  track.value = song ?? catalog[0]
+  load(song?.src ? song : neighbor(1, true) ?? catalog[0], resume)
+}
+function addTracks() {
+  const list = Array.from(files.value!.files || [])
+  if (!list.length) return
+  const first = imported.length, at = index.value
+  for (const file of list) {
+    imported.push({ key: `local-${imported.length}`, title: file.name, artist: '', src: URL.createObjectURL(file), scene: at, liked: false })
+  }
+  files.value!.value = ''
+  closeDrawer()
+  // Local music is not timed to the MV, so keep the current scene looping.
+  if (mode.value === 'mv' && !locked.value) toggleLock()
+  load(imported[first], true)
+}
+function ended() {
+  if (mode.value === 'songs' && order.value === 'shuffle') return step(1)
+  // 列表循环 wraps from the last song to the first; MV stops at the end unless it loops.
+  const next = neighbor(1, mode.value === 'songs')
+  if (next) load(next, true)
+  else { paused(); sync() }
+}
+
+// System media controls. Artwork is the current scene's thumbnail; in MV mode the
+// scene changes every second, so scene-only changes rebuild the metadata at most
+// once per artworkInterval.
+const hasMediaSession = 'mediaSession' in navigator && !embed
+const mediaAlbum = 'Miku Miku Playlist'
+const artworkInterval = 5000
+const seekStep = 10
+let metadataAt = 0, metadataTimer = 0
+function updateMetadata() {
+  clearTimeout(metadataTimer)
+  metadataAt = performance.now()
+  const title = fullTitle(track.value), { artist } = track.value, cover = scene.value
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title, album: mediaAlbum,
+      // MV mode: the song of the scene on screen stands in for the artist line.
+      artist: track.value === mvTrack ? (cover && songOf(cover.id) ? fullTitle(songOf(cover.id)!) : cover?.title ?? '') : artist,
+      artwork: cover ? [{ src: new URL(sceneFile(cover, '-thumb'), location.href).href, sizes: '192x192', type: 'image/webp' }] : [] })
+  } catch { /* MediaMetadata unsupported */ }
+}
+watch([track, () => scene.value?.id], ([next, id], [previous, previousId]) => {
+  if (!hasMediaSession || id === undefined) return
+  clearTimeout(metadataTimer)
+  const wait = next === previous && previousId !== undefined ? metadataAt + artworkInterval - performance.now() : 0
+  if (wait > 0) metadataTimer = window.setTimeout(updateMetadata, wait)
+  else updateMetadata()
+})
+// Names come from songs.json, which may load after the first metadata.
+watch([titleLang, () => catalog.length], () => { if (hasMediaSession && scene.value) updateMetadata() })
+function updatePosition() {
+  if (!hasMediaSession) return
+  const a = audio.value!, total = a.duration
+  if (!Number.isFinite(total) || total <= 0) return
+  try {
+    navigator.mediaSession.setPositionState({ duration: total, playbackRate: a.playbackRate || 1, position: Math.min(total, Math.max(0, a.currentTime)) })
+  } catch { /* invalid state while loading */ }
+}
+function setPlaybackState(state: MediaSessionPlaybackState) {
+  if (hasMediaSession) navigator.mediaSession.playbackState = state
+  updatePosition()
+}
+const mediaActions: [MediaSessionAction, MediaSessionActionHandler][] = [
+  ['play', play], ['pause', () => audio.value!.pause()], ['previoustrack', () => step(-1)], ['nexttrack', () => step(1)],
+  ['seekto', details => { if (details.seekTime !== undefined) seekTo(details.seekTime) }],
+  ['seekbackward', () => seekTo(audio.value!.currentTime - seekStep)],
+  ['seekforward', () => seekTo(audio.value!.currentTime + seekStep)],
+]
+function bindMediaSession(bind: boolean) {
+  if (!hasMediaSession) return
+  for (const [action, handler] of mediaActions) {
+    try { navigator.mediaSession.setActionHandler(action, bind ? handler : null) } catch { /* unsupported action */ }
+  }
+}
+function durationChanged() {
+  // A new src first reports NaN; keep the songs.json duration until metadata arrives.
+  const total = audio.value!.duration
+  if (Number.isFinite(total) && total > 0) duration.value = total
+  updatePosition()
+}
+
+// admin.html picks the preview scene: songs mode shows it, MV mode locks it.
+function previewScene(e: MessageEvent) {
+  const i = e.data?.previewScene
+  if (e.origin !== location.origin || !Number.isInteger(i) || i < 0) return
+  if (mode.value === 'songs') showScene(i, false)
+  else { lockedIndex.value = i; locked.value = true }
+}
+function toggleFocus() {
+  panel.value = ''
+  clean.value = false
+  // MV mode has no lyrics: switch to the song of the scene on screen first.
+  if (mode.value === 'mv') { setMode('songs'); if ((mode.value as Mode) !== 'songs') return; focus.value = false }
+  if (lyricMode.value === 'off') lyricMode.value = 'both'
+  if (!wide.value) { lyricsOpen.value = true; return }
+  focus.value = !focus.value
+  // Room for the lyrics: a floating list would cover them.
+  if (focus.value && !roomy.value) sidebarOpen.value = false
+}
+watch(mode, value => { if (value !== 'songs') focus.value = false })
+function togglePanel(name: typeof panel.value) { panel.value = panel.value === name ? '' : name }
+// Fullscreen of the whole page. Safari before 16.4 only has the webkit-prefixed API;
+// an embedding page or app may refuse it, then the browser's own shortcut is suggested.
+type FullscreenDoc = Document & { webkitFullscreenEnabled?: boolean, webkitFullscreenElement?: Element | null, webkitExitFullscreen?: () => void }
+type FullscreenEl = HTMLElement & { webkitRequestFullscreen?: () => void }
+const fsDoc = document as FullscreenDoc
+const canFullscreen = !embed && !!(fsDoc.fullscreenEnabled || fsDoc.webkitFullscreenEnabled)
+const fullscreen = ref(false)
+function fsElement() { return fsDoc.fullscreenElement ?? fsDoc.webkitFullscreenElement ?? null }
+function onFullscreen() { fullscreen.value = !!fsElement() }
+function fullscreenHint() {
+  message(/Mac/.test(navigator.platform) ? '浏览器没有允许全屏，可以按 ⌃⌘F 全屏' : '浏览器没有允许全屏，可以按 F11 全屏')
+}
+async function toggleFullscreen() {
+  const root = document.documentElement as FullscreenEl
+  try {
+    if (fsElement()) await (fsDoc.exitFullscreen ? fsDoc.exitFullscreen() : fsDoc.webkitExitFullscreen?.())
+    else if (root.requestFullscreen) await root.requestFullscreen()
+    else root.webkitRequestFullscreen?.()
+  } catch { return fullscreenHint() }
+  // Some embedded browsers resolve the request without entering fullscreen.
+  const entering = !fullscreen.value
+  setTimeout(() => { onFullscreen(); if (entering && !fsElement()) fullscreenHint() }, 500)
+}
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') { panel.value = ''; focus.value = false; lyricsOpen.value = false; closeDrawer(); if (floatingList.value) sidebarOpen.value = false }
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return
+  if (e.code === 'Space') { e.preventDefault(); toggle() }
+  if (e.key === 'ArrowRight') step(1)
+  if (e.key === 'ArrowLeft') step(-1)
+}
+let stopLayoutSync = () => {}, stopTitleSync = () => {}
+onMounted(async () => {
+  loadControls().then(value => {
+    controlSet.value = value
+    // Phones (data and memory) only load the current and upcoming scenes' icons.
+    if (!embed && !coarse) whenIdle(() => preloadControls(Object.keys(value).map(Number)))
+  }).catch(() => {})
+  window.addEventListener('keydown', onKey)
+  document.addEventListener('fullscreenchange', onFullscreen)
+  document.addEventListener('webkitfullscreenchange', onFullscreen)
+  for (const query of [wideQuery, shortQuery, roomyQuery]) query.addEventListener('change', measure)
+  if (embed) window.addEventListener('message', previewScene)
+  stopLayoutSync = onLayoutChange(next => Object.assign(layout, next))
+  stopTitleSync = onTitleLangChange(next => { titleLang.value = next })
+  bindMediaSession(true)
+  const resume = readResume()
+  // restoring: the loads below must not overwrite the saved position with 0.
+  restoring = resume?.mode === mode.value
+  if (mode.value === 'mv') { load(mvTrack, false); if (resume?.mode === 'mv' && resume.key === mvTrack.key) resumeAt(resume.t) }
+  window.addEventListener('pagehide', saveResume)
+  const songsLoaded = loadSongs().then(() => true, () => false)
+  try { scenes.value = await loadScenes() } catch { message('场景清单加载失败'); return }
+  if (disposed) return
+  if (mode.value === 'songs') {
+    const ok = await songsLoaded
+    const saved = ok && resume?.mode === 'songs' ? catalog.find(item => item.key === resume.key && item.src) : undefined
+    const first = saved || (ok && catalog.find(item => item.src))
+    if (disposed) return
+    if (saved) {
+      likedOnly.value = !!resume!.liked && saved.liked
+      load(saved, false)
+      resumeAt(resume!.t)
+    } else if (first) { restoring = false; load(first, false) }
+    else if (mode.value === 'songs') {
+      mode.value = 'mv'
+      load(mvTrack, false)
+      message('歌单加载失败，已切换到 MV 模式')
+    }
+  }
+  try {
+    const stage = await createStage(canvas.value!, ready => {
+      if (ready.id !== scene.value?.id) return
+      if (intro === 'waiting' && !introRaf) introRaf = requestAnimationFrame(animate)
+      render(true)
+    })
+    if (disposed) return stage.destroy()
+    renderer = stage
+    prefetch()
+  } catch { message('无法启动 WebGL，暂时显示静态封面') }
+})
+onUnmounted(() => {
+  disposed = true
+  cancelAnimationFrame(raf)
+  cancelAnimationFrame(introRaf)
+  clearTimeout(timer)
+  clearTimeout(metadataTimer)
+  renderer?.destroy()
+  bindMediaSession(false)
+  stopLayoutSync()
+  stopTitleSync()
+  for (const item of imported) URL.revokeObjectURL(item.src!)
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('pagehide', saveResume)
+  document.removeEventListener('fullscreenchange', onFullscreen)
+  document.removeEventListener('webkitfullscreenchange', onFullscreen)
+  window.removeEventListener('message', previewScene)
+  for (const query of [wideQuery, shortQuery, roomyQuery]) query.removeEventListener('change', measure)
+})
+</script>
+
+<template>
+  <main :style="{ '--paper': theme.paper, '--ink': theme.ink, '--read': readable, '--buttons': layout.controls / 100, '--card': `${layout.cardSize}dvh` }"
+    :class="{ focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
+    :data-character-scale="layout.character" @pointerdown.self="panel = ''">
+    <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false)" @pause="paused"
+      @ended="ended" @durationchange="durationChanged" @timeupdate="sync" @seeked="sync(); updatePosition()" />
+    <input ref="files" hidden type="file" multiple accept="audio/*" @change="addTracks">
+
+
+    <Transition name="fade"><div v-if="!wide && sidebarOpen" class="scrim" @click="sidebarOpen = false" /></Transition>
+    <div v-if="floatingList" class="list-catcher" @pointerdown="sidebarOpen = false" />
+    <aside v-if="!embed" class="playlist" :aria-label="mode === 'songs' ? '播放列表' : 'MV 列表'">
+      <div class="playlist-head"><b>{{ mode === 'songs' ? '播放列表' : 'MV' }}</b><small>{{ mode === 'songs' ? queue.length : scenes.length }}</small>
+        <button class="collapse" aria-label="收起播放列表" title="收起播放列表" @click="toggleSidebar"><ChevronsLeft/></button></div>
+      <ol ref="listBox" class="playlist-items" @mouseover="marquee">
+        <li class="liked-row">
+          <button class="item liked-entry" :aria-pressed="likedOnly" title="播放所有点过红心的歌曲" @click="playLiked">
+            <span class="liked-tile"><Heart class="tile-heart"/><Play class="tile-play"/></span>
+            <span class="name"><span>已点赞的歌曲</span><small>{{ likedTracks.length }} 首{{ likedOnly ? ' · 正在播放' : '' }}</small></span>
+          </button>
+        </li>
+        <template v-if="mode === 'songs'">
+          <li v-for="item in queue" :key="item.key">
+            <button class="item" :class="{ missing: !item.src }" :aria-current="item === track" :title="item.src ? undefined : '没有音频，只切换画面'" @click="pick(item)">
+              <img v-if="scenes[item.scene]" :src="thumb(scenes[item.scene], item.liked)" alt="" :style="{ background: scenes[item.scene].bg }">
+              <span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span><em v-if="zh(item)" class="zh">{{ zh(item) }}</em><small v-if="item.artist">{{ item.artist }}</small></span>
+              <Heart v-if="item.liked" class="liked"/><span v-if="item.duration" class="length">{{ stamp(item.duration) }}</span>
+            </button>
+          </li>
+        </template>
+        <template v-else>
+          <li v-for="(s, i) in scenes" :key="s.id">
+            <button class="item" :aria-current="i === index" @click="choose(i)">
+              <img :src="thumb(s, songOf(s.id)?.liked)" alt="" :style="{ background: s.bg }">
+              <span class="name"><span class="title" :title="songOf(s.id)?.title ?? s.title"><i>{{ songOf(s.id)?.title ?? s.title }}</i></span><em v-if="songOf(s.id) && zh(songOf(s.id)!)" class="zh">{{ zh(songOf(s.id)!) }}</em></span><span class="length">{{ stamp(s.id) }}</span>
+            </button>
+          </li>
+          <template v-if="imported.length">
+            <li class="group">曲目</li>
+            <li v-for="item in queue" :key="item.key">
+              <button class="item" :aria-current="item === track" @click="pick(item)">
+                <Music2 class="icon"/><span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span></span><Heart v-if="item.liked" class="liked"/>
+              </button>
+            </li>
+          </template>
+        </template>
+      </ol>
+    </aside>
+
+    <Transition name="fade">
+      <aside v-if="lyricsColumn" class="lyrics-panel" aria-label="歌词">
+        <LyricsList :lines="lyrics" :index="lyricIndex" :translation="lyricMode === 'both'" :tr-only="lyricMode === 'tr'" :loading="lyricsLoading" :offset="track.lyricOffset" :head="lyricHead" @seek="seekLyric"/>
+      </aside>
+    </Transition>
+
+    <section class="player" :class="{ hit, swaying }" :style="[motionStyle || {}, { translate: sway }]" aria-label="音乐播放器" @pointerdown.self="panel = ''">
+      <div class="topline row">
+        <button class="focus-toggle" :aria-label="focus ? '退出专注歌词' : '专注歌词'" :title="mode === 'mv' ? '专注歌词（切到歌单模式，显示这首歌的歌词）' : focus ? '退出专注歌词' : '专注歌词'" :aria-pressed="focus" @click="toggleFocus"><ChevronDown/></button>
+        <button aria-label="更多选项" title="更多选项" @click="togglePanel('more')"><EllipsisVertical/></button>
+      </div>
+      <div class="modes" role="group" aria-label="播放模式">
+        <button aria-label="MV 模式" title="MV 模式：完整 MV，每秒一个场景" :aria-pressed="mode === 'mv'" @click="setMode('mv')">MV</button>
+        <button aria-label="歌单模式" title="歌单模式：每首歌对应一个场景" :aria-pressed="mode === 'songs'" @click="setMode('songs')">歌单</button>
+      </div>
+      <div class="art" @click="panel = ''">
+        <img v-if="scene && !loaded" class="poster" :src="thumb(scene, likeTarget?.liked)" alt="">
+      </div>
+      <Hibikase v-if="mode === 'songs' && scene?.id === 21" :frame="frame" :layout="layout" :loaded="loaded" />
+      <canvas ref="canvas" :style="{ width: (stageWidth / 728 * 100) + '%' }" :class="{ visible: loaded }" :aria-label="`${scene?.title ?? ''}场景动画`" />
+      <div class="tools" :class="geometry ? 'skinned' : 'row'">
+        <button aria-label="播放列表" :title="sidebarOpen ? '收起播放列表' : '展开播放列表'" :aria-expanded="sidebarOpen" :style="geometry && toolStyle('list')" @click="toggleSidebar">
+          <i v-if="tool('list')" class="icon" :class="{ anim: tool('list')?.frames }" :style="iconStyle('list')"/><ListMusic v-else/>
+        </button>
+        <button class="like" :class="{ drawing: tool('heart')?.scribbleFrames }" aria-label="喜欢" :title="likeTarget?.liked ? '取消喜欢' : '喜欢'" :aria-pressed="likeTarget?.liked ?? false" :disabled="!likeTarget" :style="geometry && toolStyle('heart')" @click="toggleLike">
+          <span v-if="tool('heart')?.liked === 'kanji'" class="kanji" aria-hidden="true">
+            <img v-for="part in ['top', 'core', 'bottom']" :key="part" :class="part" :src="skinFile(scene!.id, 'heart-' + part)" alt="">
+            <img class="kokoro" :src="asset('controls/27-heart-kokoro.svg')" alt="">
+          </span>
+          <i v-else-if="tool('heart')" :key="tool('heart')?.scribbleFrames || ['bleed', 'vanish', 'reveal', 'water', 'stripes', 'fillin', 'drain', 'censor'].includes(tool('heart')?.liked ?? '') ? 'ink' : `${scene?.id}-${likeTarget?.liked}`" class="icon" :class="{ scribble: tool('heart')?.scribbleFrames, anim: tool('heart')?.frames, tint: likeTarget?.liked && tool('heart')?.liked === 'tint', bleed: tool('heart')?.liked === 'bleed', vanish: tool('heart')?.liked === 'vanish', reveal: tool('heart')?.liked === 'reveal', fillin: tool('heart')?.liked === 'fillin', drain: tool('heart')?.liked === 'drain', censor: tool('heart')?.liked === 'censor', water: tool('heart')?.liked === 'water', stripes: tool('heart')?.liked === 'stripes' }" :style="iconStyle('heart', likeTarget?.liked)"/>
+          <Heart v-else :class="{ liked: likeTarget?.liked }"/>
+        </button>
+        <button aria-label="添加本地音乐" title="添加本地音乐" :style="geometry && toolStyle('plus')" @click="files?.click()">
+          <i v-if="tool('plus')" class="icon" :class="{ anim: tool('plus')?.frames }" :style="iconStyle('plus')"/><Plus v-else/>
+        </button>
+      </div>
+      <div class="progress" :class="{ skinned: geometry, bold: timeStyle.bold, italic: timeStyle.italic, glow: timeStyle.glow, blur: timeStyle.blur, 'hide-end': timeStyle.hideEnd }" :style="progressStyle">
+        <div v-if="geometry && scene" class="bar" aria-hidden="true">
+          <i v-if="offsets" class="motion-line" :style="{ backgroundImage: `url(${skinFile(scene.id, 'line')})` }"/>
+          <i v-else class="rest" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
+          <i v-if="geometry.buffer" class="buffer" :style="{ backgroundImage: `url(${controlFile(scene.id, 'buffer')})` }"/>
+          <i v-if="!offsets" class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/>
+          <img class="knob" :src="skinFile(scene.id, 'knob')" alt="">
+        </div>
+        <input type="range" min="0" :max="duration || 1" step="0.01" :value="time" aria-label="播放进度" @input="seek">
+        <div class="times"><span>{{ stamp(time) }}</span><span>{{ stamp(duration) }}</span></div>
+      </div>
+      <button v-if="!wide && showLyrics && lyrics.length && !clean" class="lyric" aria-label="展开歌词" title="展开歌词" :data-line="lyric ? lyricIndex : -1" @click="lyricsOpen = true; panel = ''">
+        <Transition name="lyric" mode="out-in">
+          <div v-if="lyric" :key="lyricIndex">
+            <p>{{ lyricMode === 'tr' ? lyric.tr || lyric.text : lyric.text }}</p>
+            <p v-if="lyricMode === 'both' && lyric.tr" class="tr">{{ lyric.tr }}</p>
+          </div>
+        </Transition>
+      </button>
+      <div v-if="geometry && scene" class="transport skinned">
+        <button :aria-label="sceneSteps ? '上一场景' : '上一首'" :style="buttonStyle(geometry.buttons.prev)" @click="step(-1)"><img :src="skinFile(scene.id, 'prev')" alt=""></button>
+        <button class="play" :aria-label="playing ? '暂停' : '播放'" :style="buttonStyle(geometry.buttons[playing ? 'pause' : 'play'])" @click="toggle"><img :src="skinFile(scene.id, playing ? 'pause' : 'play')" alt=""></button>
+        <button :aria-label="sceneSteps ? '下一场景' : '下一首'" :style="buttonStyle(geometry.buttons.next)" @click="step(1)"><img :src="skinFile(scene.id, 'next')" alt=""></button>
+      </div>
+      <div v-else class="transport row">
+        <button :aria-label="sceneSteps ? '上一场景' : '上一首'" @click="step(-1)"><svg viewBox="0 0 32 32"><path d="M3 6h3v9L17 7v8L29 7v18l-12-8v8L6 17v9H3z"/></svg></button>
+        <button class="play" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><Pause v-if="playing"/><Play v-else/></button>
+        <button :aria-label="sceneSteps ? '下一场景' : '下一首'" @click="step(1)"><svg viewBox="0 0 32 32"><path d="M29 6h-3v9L15 7v8L3 7v18l12-8v8l11-8v9h3z"/></svg></button>
+      </div>
+    </section>
+
+    <Transition name="fade">
+    <aside v-if="panel" class="sheet" aria-label="播放设置">
+      <div class="heading"><b>设置</b><button aria-label="关闭" @click="panel = ''"><X/></button></div>
+      <section class="group">
+        <h3>播放模式</h3>
+        <div class="segmented" role="radiogroup" aria-label="播放模式">
+          <template v-if="mode === 'songs'">
+            <button v-for="[value, label] in orders" :key="value" role="radio" :aria-checked="order === value" @click="order = value">{{ label }}</button>
+          </template>
+          <template v-else>
+            <button role="radio" :aria-checked="mvLoop" @click="mvLoop = true">循环播放</button>
+            <button role="radio" :aria-checked="!mvLoop" @click="mvLoop = false">播放一次</button>
+          </template>
+        </div>
+      </section>
+      <section v-if="mode === 'songs'" class="group">
+        <h3>歌词</h3>
+        <div class="segmented" role="radiogroup" aria-label="歌词">
+          <button v-for="value in lyricModes" :key="value" role="radio" :aria-checked="lyricMode === value" @click="lyricMode = value">{{ lyricLabels[value] }}</button>
+        </div>
+      </section>
+      <button class="option" :aria-pressed="clean" @click="clean = !clean">
+        <Eye v-if="clean"/><EyeOff v-else/>{{ clean ? '显示界面' : '隐藏界面' }}
+      </button>
+      <button v-if="canFullscreen" class="option" :aria-pressed="fullscreen" @click="toggleFullscreen">
+        <Minimize v-if="fullscreen"/><Maximize v-else/>{{ fullscreen ? '退出全屏' : '全屏' }}
+      </button>
+    </aside>
+    </Transition>
+
+    <Transition name="rise">
+      <section v-if="lyricsOpen" class="lyrics-sheet" role="dialog" aria-label="歌词">
+        <div class="lyrics-head">
+          <span class="name"><b>{{ track.title }}<em v-if="zh(track)" class="zh">{{ zh(track) }}</em></b><small v-if="track.artist">{{ track.artist }}</small></span>
+          <button aria-label="关闭歌词" title="关闭歌词" @click="lyricsOpen = false"><X/></button>
+        </div>
+        <LyricsList :lines="lyrics" :index="lyricIndex" :translation="lyricMode === 'both'" :tr-only="lyricMode === 'tr'" :loading="lyricsLoading" :offset="track.lyricOffset" :head="lyricHead" @seek="seekLyric"/>
+      </section>
+    </Transition>
+    <div v-if="notice" class="notice" role="status">{{ notice }}</div>
+  </main>
+</template>

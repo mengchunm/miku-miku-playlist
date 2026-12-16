@@ -1,0 +1,352 @@
+* { box-sizing: border-box }
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang SC', sans-serif }
+/* --left / --right: room taken by the desktop playlist sidebar and lyrics column; the player centers in between. */
+main { --edge: clamp(22px,3.3vw,64px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(220px,22vw,340px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: background .24s, color .24s; user-select: none }
+main[data-scene="34"] { transition: background 40ms linear, color .18s }
+main.roomy.side-open { --left: calc(var(--edge) + var(--side-w)) }
+/* Narrow desktop windows: the open sidebar floats over the player. */
+main.wide:not(.roomy) .playlist { z-index: 7; background: color-mix(in srgb,var(--ink) 4%,var(--paper)); box-shadow: 0 12px 48px #00000029 }
+main.lyrics-open { --right: calc(var(--edge) + var(--lyrics-w)) }
+button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font: inherit; color: inherit; border: 0; padding: 0; background: transparent; border-radius: 50%; cursor: pointer; transition: background .16s, transform .16s; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+button:focus-visible, input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px }
+button:active { transform: scale(.93) }
+svg { display: block; flex-shrink: 0 }
+header { display: flex; position: absolute; top: max(26px,env(safe-area-inset-top)); left: var(--edge); right: var(--edge); align-items: center; justify-content: flex-end; pointer-events: none; z-index: 6 }
+nav,.row,.heading,.option { display: flex; align-items: center }
+nav { pointer-events: auto; gap: 8px }
+nav button, .heading button { width: 40px; height: 40px }
+nav svg { width: 21px; height: 21px; stroke-width: 1.9 }
+
+/* Playlist sidebar: a column on desktop, a drawer over the player on phones. */
+.playlist { position: absolute; z-index: 5; left: var(--edge); top: 28px; bottom: 28px; width: var(--side-w); display: flex; flex-direction: column; border-radius: 20px; background: color-mix(in srgb,var(--ink) 5%,transparent); transition: transform .3s, opacity .3s, visibility .3s, background .24s }
+main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))); opacity: 0; visibility: hidden }
+.playlist-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 18px 8px; font-size: 15px }
+.playlist-head small { opacity: .55; font-variant-numeric: tabular-nums; margin-left: auto }
+.playlist-head .collapse { align-self: center; width: 30px; height: 30px; margin: -6px -8px -6px 6px; border-radius: 9px; opacity: .55 }
+.playlist-head .collapse:hover, .playlist-head .collapse:focus-visible { opacity: 1 }
+.playlist-head .collapse svg { width: 18px; height: 18px }
+/* Catches a click outside the floating list (wide, not roomy) to close it. */
+.list-catcher { position: absolute; inset: 0; z-index: 6 }
+.playlist-items { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 2px 8px; list-style: none; scrollbar-width: thin; scrollbar-color: color-mix(in srgb,var(--ink) 22%,transparent) transparent }
+.item { width: 100%; justify-content: flex-start; gap: 11px; padding: 6px; border-radius: 12px; text-align: left; min-height: 52px }
+.item:active { transform: scale(.98) }
+.item img { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; flex-shrink: 0; box-shadow: 0 1px 4px #0000001a }
+.item .icon { width: 40px; height: 20px; opacity: .7 }
+.item .name { flex: 1; min-width: 0; display: grid; gap: 1px }
+.item .name > span, .item .name > .zh, .item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.item .title i { font-style: normal }
+/* Hovered titles too long for the row scroll to their end (see marquee() in App.vue). */
+.item:hover .title.overflowing { text-overflow: clip }
+.item:hover .title.overflowing i { display: inline-block; animation: marquee var(--marquee) ease-in-out .4s infinite alternate }
+@keyframes marquee { 0%, 15% { transform: none } 85%, 100% { transform: translateX(var(--shift)) } }
+.item .name > span { font-size: 14.5px; font-weight: 560; line-height: 1.3 }
+.item .name > .zh { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; opacity: .88 }
+.item small { font-size: 12px; opacity: .6 }
+.item .length { font-size: 12px; opacity: .55; font-variant-numeric: tabular-nums }
+.item .liked { width: 14px }
+.item[aria-current=true] { background: color-mix(in srgb,var(--ink) 13%,transparent) }
+.item[aria-current=true] .name > span { font-weight: 750 }
+.zh { font-style: normal; font-weight: 400; opacity: .6; margin-left: .45em; font-size: .9em }
+.item[aria-current=true] .name > .zh { opacity: 1 }
+.item.missing { opacity: .38 }
+.group { font-size: 12px; opacity: .55; padding: 14px 8px 4px }
+.add { margin: 6px 8px 10px; gap: 9px; border-radius: 12px; min-height: 44px; padding: 0 12px; justify-content: flex-start; font-size: 14px; font-weight: 550 }
+.add svg { width: 19px; stroke-width: 2 }
+.scrim { position: absolute; inset: 0; z-index: 8; background: #0007 }
+.fade-enter-active,.fade-leave-active { transition: opacity .3s }
+.fade-enter-from,.fade-leave-to { opacity: 0 }
+
+/* Desktop lyrics column; paints below the player so characters stay on top. */
+.lyrics-panel { position: absolute; right: var(--edge); top: 28px; bottom: 28px; width: var(--lyrics-w) }
+.lyrics-list { position: relative; height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; container-type: size; -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent) }
+.lyrics-list::-webkit-scrollbar { display: none }
+.lyrics-wrap { position: relative; height: 100% }
+.lyrics-list:focus { outline: none }
+/* Scroll-to-seek: the line under the centre is tinted; a pill on the right shows its time and a play button. */
+.lyrics-list button.aim { background: color-mix(in srgb,var(--ink) 9%,transparent) }
+.aim-guide { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 4px; padding: 3px 3px 3px 10px; border-radius: 99px; z-index: 1; background: color-mix(in srgb,var(--paper) 90%,var(--ink) 10%); box-shadow: 0 2px 10px #00000024 }
+.aim-time { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums }
+.aim-play { width: 28px; height: 28px; background: var(--ink); color: var(--paper) }
+.aim-play svg { width: 14px; height: 14px; margin-left: 2px }
+.lyrics-list ol { list-style: none; margin: 0; padding: calc(50cqh - 1.4em) 0 }
+.lyrics-list button { display: grid; gap: 3px; width: 100%; justify-content: stretch; justify-items: start; text-align: left; border-radius: 12px; padding: 8px 10px; font-size: clamp(16px,1.35vw,21px); font-weight: 700; line-height: 1.3; letter-spacing: -.2px; opacity: .3; transition: opacity .3s, background .16s, transform .16s }
+.lyrics-list button:active { transform: scale(.98) }
+.lyrics-list button[aria-current=true] { opacity: 1 }
+.lyrics-list small { font-size: .74em; font-weight: 500; opacity: .78; letter-spacing: 0 }
+.lyrics-list .credits { display: grid; gap: 2px; padding: 0 10px 18px; opacity: .55; line-height: 1.35 }
+.lyrics-list .credits b { font-size: clamp(16px,1.35vw,21px) }
+.lyrics-list .credits span { font-size: 14px; font-weight: 600 }
+.lyrics-list .credits small { font-size: 12.5px }
+.lyrics-sheet .lyrics-list .credits { justify-items: center; text-align: center }
+.lyrics-list .empty { position: absolute; top: 50%; width: 100%; margin: 0; transform: translateY(-50%); text-align: center; font-size: 14px; opacity: .3 }
+
+.player { position: absolute; width: var(--size); aspect-ratio: 1/1.56; top: 52%; left: calc(var(--left) + (100% - var(--left) - var(--right)) / 2); transform: translate(-50%,-50%); container-type: inline-size; transition: width .3s, left .3s, top .25s }
+.player canvas { position: absolute; height: auto; top: -34.52%; left: 50%; transform: translateX(-50%); pointer-events: none; z-index: 2; visibility: hidden }
+.player canvas.visible { visibility: visible }
+.art { position: absolute; width: 100%; aspect-ratio: 1; top: 6.5%; left: 0 }
+.poster { width: 100%; height: 100%; object-fit: contain }
+.row { position: absolute; justify-content: space-between; width: 100%; transform: translateY(-50%) }
+.row button { width: max(39px,10cqw); aspect-ratio: 1 }
+.row svg { width: clamp(21px,7.25cqw,43px); height: auto; stroke-width: 1.9; transform: scale(var(--buttons)) }
+.topline { top: 1% }
+.topline button:last-child { margin-right: -3cqw }
+.topline button:first-child { margin-left: -2.3cqw }
+.topline svg { width: clamp(22px,7.2cqw,43px) }
+.modes { position: absolute; top: 1%; left: 50%; transform: translate(-50%,-50%); display: flex; gap: 2px; padding: 3px; border-radius: 99px; background: var(--soft) }
+.modes button { height: max(28px,7.2cqw); padding: 0 max(13px,3.8cqw); border-radius: 99px; font-size: clamp(12px,3.3cqw,16px); font-weight: 600; opacity: .6 }
+.modes [aria-pressed=true] { background: var(--ink); color: var(--paper); opacity: 1 }
+.tools { top: 76.5% }
+.tools button:first-child { margin-left: -2cqw }
+.tools button:last-child { margin-right: -2cqw }
+.tools button:last-child svg { width: clamp(25px,8.5cqw,50px); stroke-width: 1.65 }
+.liked { fill: #ff4674; color: #ff4674 }
+/* ODDS&ENDS: fill the existing outline with the hair's base teal. */
+[data-scene="14"] .tools .like svg { fill: transparent; color: inherit; transition: fill .25s ease }
+[data-scene="14"] .tools .like[aria-pressed=true] svg { fill: #38a4a8 }
+/* Playlist / like / add icons cut out of the video (src/controls.ts), at their place in it. */
+.tools.skinned { position: absolute; inset: 0; pointer-events: none }
+.tools.skinned button { position: absolute; margin: 0; display: grid; place-items: center; pointer-events: auto; border-radius: 30% }
+.tools.skinned svg { width: 7.25cqw; height: auto; stroke-width: 1.9; transform: scale(var(--buttons)) }
+.tools.skinned .icon { display: block; background: 0 0 no-repeat; mask: 0 0 no-repeat; -webkit-mask: 0 0 no-repeat; transform: scale(var(--buttons)) }
+/* ホワイトハッピー: separate 愛 and open the compressed 心 to full height. */
+.kanji { position: relative; width: var(--img-w); height: var(--img-h); transform: scale(var(--buttons)); pointer-events: none }
+.kanji img { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform .42s ease, opacity .32s ease }
+.kanji .core { transform-origin: 50% 46%; transition: transform .42s ease, opacity .18s ease .15s }
+.kanji .kokoro { opacity: 0; transform: translateY(-4%) scale(.69,.26); transition: transform .42s ease, opacity .2s ease .12s }
+.like[aria-pressed=true] .kanji :is(.top, .bottom) {
+  opacity: 0;
+  transform: translateY(-65%);
+  transition: transform .62s cubic-bezier(.25,.65,.45,1), opacity .38s ease .16s;
+}
+.like[aria-pressed=true] .kanji .bottom { transform: translateY(65%) }
+.like[aria-pressed=true] .kanji .core {
+  transform: translateY(4%) scale(1.55, 3.05);
+  opacity: 0;
+  transition: transform .55s cubic-bezier(.2,.8,.25,1) .09s, opacity .18s ease .12s;
+}
+.like[aria-pressed=true] .kanji .kokoro {
+  opacity: 1;
+  transform: scale(1.1);
+  transition: transform .55s cubic-bezier(.2,.8,.25,1) .09s, opacity .17s ease .09s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .like[aria-pressed] .kanji img { transition: none }
+}
+.tools.skinned .icon.anim { animation: sprite 1s steps(var(--frames), jump-none) infinite }
+.tools.skinned .icon.tint { background: var(--tint, #ff4674); filter: drop-shadow(0 0 .7cqw color-mix(in srgb, var(--tint, #ff4674) 55%, transparent)) }
+.tools.skinned .like[aria-pressed=true] .icon:not(.scribble, .bleed, .vanish, .reveal, .water, .fillin, .drain, .censor) { animation: pop .35s ease-out }
+/* ヒバナ: liked = shot. The player jolts, then blood soaks down from the top of the heart,
+   clipped to the blurry heart and blurred itself so the soft edge stays. */
+@property --bleed { syntax: '<percentage>'; inherits: false; initial-value: 0% }
+.tools.skinned .icon.bleed { position: relative }
+.tools.skinned .icon.bleed::after { content: ''; position: absolute; inset: 0; mask: var(--heart) 0 0 / 100% 100% no-repeat; -webkit-mask: var(--heart) 0 0 / 100% 100% no-repeat;
+  background: linear-gradient(to bottom, #b0000f 0, #8a000c calc(var(--bleed) - 22%), rgb(120 0 10 / 0) var(--bleed)); filter: blur(.35cqw); --bleed: 0%; transition: none }
+.tools.skinned .like[aria-pressed=true] .icon.bleed::after { --bleed: 125%; transition: --bleed 3.5s cubic-bezier(.45,.05,.4,1) .3s }
+.player.hit { animation: shot .45s linear }
+/* ヒバナ: the sway steps with the cover's frames, then springs back to the centre. */
+.player { transition: width .3s, left .3s, top .25s, translate .35s cubic-bezier(.3,1.6,.5,1) }
+.player.swaying { transition: width .3s, left .3s, top .25s }
+/* Recoil: a sharp zoom kick on the shot, then a few damped scale pulses. */
+@keyframes shot {
+  0% { scale: 1 }
+  5% { scale: 1.075 }
+  16% { scale: .965 }
+  28% { scale: 1.03 }
+  42% { scale: .99 }
+  60% { scale: 1.006 }
+  100% { scale: 1 }
+}
+@media (prefers-reduced-motion: reduce) { .player.hit { animation: none } }
+/* 命に嫌われている。: the pen is driven from App.vue (drawInk); no press-scale so rapid clicks don't twitch. */
+.tools.skinned .like.drawing:active { transform: none }
+/* 気まぐれメルシィ: a liked heart fades into the artwork behind it. */
+/* エイリアンエイリアン: the white heart turns into the black line on the background's red when liked. */
+.tools.skinned .icon.reveal { position: relative }
+.tools.skinned .icon.reveal::after { content: ''; position: absolute; inset: 0; background: var(--on) 0 0 / 100% 100% no-repeat; opacity: 1; transition: opacity .25s ease }
+.tools.skinned .like[aria-pressed=true] .icon.reveal::after { opacity: 0 }
+.tools.skinned .icon.vanish { transition: opacity .3s ease }
+/* ウミユリ海底譚: sea water in the card's blue rushes up inside the heart with a gently wavy surface.
+   --lv is the water level (0 empty, over 1 = full, past the top). */
+@property --lv { syntax: '<number>'; inherits: false; initial-value: 0 }
+/* マトリョシカ: the heart is plain white inside until it is liked, then its stripes come in. */
+.tools.skinned .icon.stripes { position: relative }
+.tools.skinned .icon.stripes::after { content: ''; position: absolute; inset: 0; background: var(--on) 0 0 / var(--size) no-repeat; opacity: 0; transition: opacity .3s ease }
+.tools.skinned .like[aria-pressed=true] .icon.stripes::after { opacity: 1; animation: sprite 1s steps(var(--frames), jump-none) infinite }
+/* ぽっぴっぽー, ワールドイズマイン: only the outline until liked, then the inside fades in. */
+.tools.skinned .icon.fillin { position: relative }
+.tools.skinned .icon.fillin::after { content: ''; position: absolute; inset: 0; background: var(--on) 0 0 / 100% 100% no-repeat; opacity: 0; transition: opacity .25s ease }
+.tools.skinned .like[aria-pressed=true] .icon.fillin::after { opacity: 1 }
+/* HERO: fade the cyan outline out so it cannot show through the pink edges. */
+[data-scene="38"] .tools.skinned .icon.fillin { background-size: 0 0 !important }
+[data-scene="38"] .tools.skinned .icon.fillin::before {
+  content: ''; position: absolute; inset: 0; background: inherit; background-size: 100% 100%; transition: opacity .25s ease;
+}
+[data-scene="38"] .tools.skinned .like[aria-pressed=true] .icon.fillin::before { opacity: 0 }
+/* ヴァンパイア: the red inside the heart is sucked away from the top down, the two bite marks stay.
+   --drain is how much has gone (0 none, 1 all). */
+@property --drain { syntax: '<number>'; inherits: false; initial-value: 0 }
+.tools.skinned .icon.drain { position: relative }
+/* 匿名M: only the censor square fades; the heart stays black. */
+.tools.skinned .icon.censor {
+  position: relative;
+  background: center / 100% 100% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 55 54'%3E%3Cpath d='M27.5 44C24 41 9 31 9 21A10 10 0 0 1 27.5 15.7A10 10 0 0 1 46 21C46 31 31 41 27.5 44Z' fill='none' stroke='black' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.tools.skinned .icon.censor::after {
+  content: ''; position: absolute; inset: 0;
+  background: var(--cover-square) center / contain no-repeat;
+  transition: opacity .22s ease;
+}
+@media (hover: hover) {
+  .tools.skinned .like:has(.censor):hover { background: transparent }
+  .tools.skinned .like[aria-pressed=false]:hover .censor::after { opacity: .48 }
+}
+.tools.skinned .like[aria-pressed=false]:focus-visible .censor::after { opacity: .48 }
+.tools.skinned .like[aria-pressed=true] .censor::after { opacity: 0 }
+@media (prefers-reduced-motion: reduce) {
+  .tools.skinned .icon.censor::after { transition: none }
+}
+.tools.skinned .icon.drain::after { content: ''; position: absolute; inset: 0; background: var(--blood) 0 0 / 100% 100% no-repeat; --drain: 0; clip-path: inset(calc(var(--ih) * var(--drain)) 0 0 0) }
+.tools.skinned .icon.drain::before { content: ''; position: absolute; inset: 0; z-index: 1; background: var(--dots) 0 0 / 100% 100% no-repeat }
+.tools.skinned .like[aria-pressed=true] .icon.drain::after { --drain: 1.02; transition: --drain 1.8s cubic-bezier(.45,.1,.55,.9) }
+@media (prefers-reduced-motion: reduce) { .tools.skinned .icon.drain::after { transition: none !important } }
+.tools.skinned .icon.water { position: relative }
+.tools.skinned .icon.water::after {
+  --lv: 0;
+  content: ''; position: absolute; inset: 0;
+  mask: var(--fill) 0 0 / 100% 100% no-repeat; -webkit-mask: var(--fill) 0 0 / 100% 100% no-repeat;
+  /* One tall tile (the wave and the water under it in a single picture), so there is no seam. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 200' preserveAspectRatio='none'%3E%3Cpath d='M0 10C12 5 38 5 50 10S88 15 100 10V200H0Z' fill='%2361a9d1'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-size: 50% calc(var(--ih) * 2.2);
+  background-position-y: calc(var(--ih) * (1 - var(--lv)));
+  /* Nothing above the water's top edge: the tile's own top row can draw a hairline above the crest. */
+  clip-path: inset(max(0px, calc(var(--ih) * (1 - var(--lv)) + var(--ih) * .03)) 0 0 0);
+  animation: tide 1.8s linear infinite;
+  transition: none;
+}
+.tools.skinned .like[aria-pressed=true] .icon.water::after { --lv: 1.25; transition: --lv 1.7s cubic-bezier(.3,.55,.4,1) }
+@keyframes tide { from { background-position-x: 0% } to { background-position-x: 100% } }
+@media (prefers-reduced-motion: reduce) { .tools.skinned .icon.water::after { animation: none; transition: none !important } }
+.tools.skinned .like[aria-pressed=true] .icon.vanish { opacity: 0 }
+.tools.skinned .like[aria-pressed=true] .icon.anim { animation: sprite 1s steps(var(--frames), jump-none) infinite, pop .35s ease-out }
+@keyframes sprite { to { background-position-x: 100%; mask-position: 100% 0; -webkit-mask-position: 100% 0 } }
+@keyframes pop { 40% { scale: 1.22 } }
+/* One vertical sheet per control. The cover frame drives all of them. */
+.bar i.motion-line { background-size: 100% var(--sheet); background-position-y: var(--cell) }
+.player img[src*="-loop.webp"] { object-fit: cover; object-position: 50% var(--cell) }
+.transport.skinned img[src*="-loop.webp"] { height: var(--img-h) }
+.progress { position: absolute; left: 50%; top: 86.25%; transform: translate(-50%,-50%); color: var(--ink) }
+.progress input { appearance: none; margin: 0; display: block; position: relative; z-index: 1; width: 100%; background: transparent; color: inherit; height: 34px; cursor: pointer; touch-action: none }
+.progress input::-webkit-slider-runnable-track { height: max(3px,.78cqw); background: linear-gradient(to right, currentColor calc(var(--frac) * 100%), color-mix(in srgb, currentColor 26%, transparent) calc(var(--frac) * 100%)) }
+.progress input::-webkit-slider-thumb { appearance: none; width: max(15px,4.3cqw); aspect-ratio: 1; border-radius: 100%; background: currentColor; margin-top: min(-6px,-1.76cqw) }
+.progress input::-moz-range-track { height: 3px; background: color-mix(in srgb, currentColor 26%, transparent) }
+.progress input::-moz-range-progress { height: 3px; background: currentColor }
+.progress input::-moz-range-thumb { background: currentColor; width: 16px; height: 16px; border: none; border-radius: 50% }
+.progress .times { position: absolute; top: calc(50% + 2.6cqw); width: 100%; pointer-events: none; display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; font-size: clamp(12px,3.48cqw,20px); letter-spacing: -.45px; font-weight: 500 }
+/* Skinned: the bar is drawn from images cut out of the video (src/controls.ts);
+   the range input stays on top, invisible, for pointer and keyboard input.
+   --u is one design px of the bar (728 design px wide at 100% width). */
+.progress.skinned input { opacity: 0 }
+.progress.skinned input::-webkit-slider-thumb { width: 1px }
+.progress.skinned:has(input:focus-visible) .bar { outline: 2px solid var(--time); outline-offset: calc(var(--u) * 26); border-radius: 4px }
+.bar { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none }
+.bar i { position: absolute; left: 0; width: 100%; top: calc(var(--u) * var(--strip-top)); height: calc(var(--u) * var(--strip-h)); background: 0 0 / 100% 100% no-repeat }
+.bar .done { clip-path: inset(-20% calc(100% - var(--frac) * 100%) -20% 0) }
+.bar .rest { clip-path: inset(-20% 0 -20% calc(var(--frac) * 100%)) }
+.bar .buffer { clip-path: inset(-20% max(0%, calc(100% - var(--frac) * 100% - var(--u) * var(--buffer))) -20% calc(var(--frac) * 100%)) }
+.bar .knob { position: absolute; left: calc(var(--frac) * 100% - var(--u) * var(--knob-x)); top: calc(var(--u) * var(--knob-y)); width: calc(var(--u) * var(--knob-w)); height: calc(var(--u) * var(--knob-h)) }
+/* Times: digits about 22 design px tall, their top 20 px below the bar's centre. */
+.progress.skinned .times { top: calc(50% + 2.25cqw); left: .55cqw; right: .55cqw; width: auto; font-size: 4.12cqw; line-height: 1; letter-spacing: -.02em; font-weight: 400; color: var(--time) }
+.progress.skinned .times span:last-child { color: var(--time-end) }
+/* The video uses narrow digits: same height, about 85% of the system font's width. */
+.progress.skinned .times span { display: inline-block; transform: scaleX(.85); transform-origin: left }
+.progress.skinned .times span:last-child { transform-origin: right }
+.progress.skinned.bold .times { font-weight: 700 }
+.progress.skinned.italic .times { font-style: italic }
+.progress.skinned.glow .times { text-shadow: 0 0 .8cqw var(--time) }
+.progress.skinned.blur .times { filter: blur(.6cqw) }
+.progress.skinned.hide-end .times span:last-child { visibility: hidden }
+.transport { top: 95.7%; width: 58%; left: 21% }
+/* Phone: one lyric line below the controls; tapping it opens .lyrics-sheet. */
+.lyric { position: absolute; top: 102.5%; left: 50%; width: 124%; min-height: 3.2em; transform: translateX(-50%); z-index: 3; display: block; border-radius: 14px; padding: 2px 8px; text-align: center; color: var(--ink); text-shadow: 0 0 6px var(--paper), 0 0 2px var(--paper) }
+.lyric:active { transform: translateX(-50%) scale(.98) }
+.lyric p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(14px,4.1cqw,22px); font-weight: 650; letter-spacing: -.2px; line-height: 1.35 }
+.lyric .tr { font-size: clamp(11px,3.1cqw,16px); font-weight: 450; opacity: .66; margin-top: 2px }
+.lyric-enter-active,.lyric-leave-active { transition: opacity .18s, transform .18s }
+.lyric-enter-from { opacity: 0; transform: translateY(5px) }
+.lyric-leave-to { opacity: 0; transform: translateY(-5px) }
+.lyrics-sheet { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); padding: max(16px,env(safe-area-inset-top)) 5vw max(12px,env(safe-area-inset-bottom)) }
+.lyrics-head { display: flex; align-items: center; gap: 12px; padding: 6px 0 10px }
+.lyrics-head .name { flex: 1; min-width: 0; display: grid; gap: 2px }
+.lyrics-head b, .lyrics-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lyrics-head b { font-size: 17px }
+.lyrics-head small { font-size: 13px; opacity: .62 }
+.lyrics-head button { width: 42px; height: 42px; background: var(--soft) }
+.lyrics-head svg { width: 22px }
+.lyrics-sheet .lyrics-wrap { flex: 1; min-height: 0; height: auto }
+.lyrics-sheet .lyrics-list button { justify-items: center; text-align: center; font-size: 21px; padding: 10px 6px }
+.rise-enter-active,.rise-leave-active { transition: opacity .25s, transform .25s }
+.rise-enter-from,.rise-leave-to { opacity: 0; transform: translateY(28px) }
+.transport svg { fill: currentColor; width: clamp(24px,7.4cqw,43px) }
+.transport .play { width: max(46px,12cqw) }
+.transport .play svg { width: clamp(29px,8.7cqw,52px); stroke-width: 1.5 }
+/* 专注歌词: the lyrics column becomes the main area, the card moves aside and shrinks. */
+main.focus { --lyrics-w: clamp(320px, calc(100vw - var(--left) - 2 * var(--edge) - min(36dvh, 30vw) - 80px), 900px) }
+main.focus .player { --size: min(36dvh, 30vw, calc((100vw - var(--left) - var(--right)) * .8)) }
+main.focus .lyrics-list button { font-size: clamp(22px, 2.3vw, 38px); padding: 10px 14px }
+main.focus .lyrics-list small { font-size: .68em }
+main.focus .lyrics-list .credits b { font-size: clamp(22px, 2.3vw, 38px) }
+main.focus .lyrics-panel { transition: width .3s }
+main.focus .focus-toggle svg { rotate: 180deg }
+.focus-toggle svg { transition: rotate .25s }
+/* 隐藏界面: the playlist, lyrics and the MV / 歌单 switch go away (the card keeps all its icons). */
+main.clean .playlist, main.clean .scrim, main.clean .list-catcher, main.clean .lyrics-panel, main.clean .modes { display: none }
+/* Settings (⋮): follows the song's colours — page paper behind frosted glass, readable ink. */
+.sheet { --ink: var(--read); --soft: color-mix(in srgb,var(--read) 9%,transparent); color: var(--ink); position: absolute; z-index: 8; width: 300px; max-height: calc(100% - 108px); overflow: auto; right: var(--edge); top: 84px; background: color-mix(in srgb,var(--paper) 84%,transparent); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); border: 1px solid color-mix(in srgb,var(--read) 14%,transparent); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 14px 48px #0000002e; font-size: 14px; transition: background .24s, color .24s }
+.heading { justify-content: space-between; font-size: 17px; margin-bottom: 6px }
+.heading button { width: 31px; height: 31px; margin-right: -5px }
+.sheet svg { width: 18px; height: 18px }
+.sheet .group { margin: 12px 0 4px }
+.sheet h3 { margin: 0 0 7px 2px; font-size: 12px; font-weight: 600; opacity: .6; letter-spacing: .02em }
+.sheet .segmented { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--soft) }
+.sheet .segmented button { flex: 1; min-width: 0; height: 32px; padding: 0 4px; border-radius: 9px; font-size: 13px; white-space: nowrap; opacity: .85; transition: background .18s, color .18s, opacity .18s }
+.sheet .segmented button[aria-checked=true] { background: var(--read); color: var(--paper); opacity: 1; font-weight: 600 }
+.option { width: 100%; border-radius: 10px; gap: 9px; font-size: 14px; min-height: 40px; justify-content: flex-start; padding: 9px; text-align: left }
+.sheet .option { margin-top: 10px; background: var(--soft) }
+.notice { position: absolute; z-index: 10; left: 50%; bottom: 7%; transform: translateX(-50%); background: #16191bed; color: white; font-size: 13px; padding: 10px 16px; border-radius: 20px; white-space: nowrap }
+@media(hover:hover) {
+  button:hover { background: var(--soft) }
+}
+/* Phone layout (not .wide): set by the media queries in App.vue, not by width alone. */
+main:not(.wide) { --size: min(78vw,calc((100dvh - 172px) / 1.56)); --edge: 5vw }
+main:not(.wide) header { top: max(18px,env(safe-area-inset-top)) }
+main:not(.wide) nav { gap: 0 }
+main:not(.wide) nav svg { width: 19px }
+main:not(.wide) .player { top: 48% }
+main:not(.wide) .sheet { top: 68px; right: var(--edge); max-width: 90vw }
+@media(max-height:540px) and (orientation:landscape) {
+  main:not(.wide) { --size: 49dvh }
+  main:not(.wide) header { top: 10px }
+  main:not(.wide) .player { top: 53% }
+}
+main:not(.wide) .playlist { left: 0; top: 0; bottom: 0; z-index: 9; width: min(84vw,340px); border-radius: 0 22px 22px 0; padding-top: env(safe-area-inset-top); background: color-mix(in srgb,var(--ink) 4%,var(--paper)); box-shadow: 8px 0 40px #00000024 }
+main:not(.wide) .playlist-head { padding-top: 22px }
+@media(prefers-reduced-motion:reduce) { * { transition: none !important } }
+
+/* Text that must stay legible on every scene (see `readable` in App.vue). */
+.playlist, .lyrics-panel, .lyric, .lyrics-sheet { --ink: var(--read); color: var(--read) }
+.item small { opacity: .72 }
+.item .length { opacity: .68 }
+/* 已点赞的歌曲: a single entry above the list; clicking plays the liked songs. */
+.liked-row { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid color-mix(in srgb,var(--ink) 10%,transparent) }
+.liked-tile { width: 44px; height: 44px; flex-shrink: 0; display: grid; place-items: center }
+.liked-tile svg { grid-area: 1 / 1; width: 24px; height: 24px; fill: none; stroke-width: 1.8; transition: opacity .16s, transform .16s }
+.liked-tile .tile-play { width: 22px; height: 22px; margin-left: 2px; opacity: 0; transform: scale(.7) }
+.liked-entry:hover .tile-heart, .liked-entry:focus-visible .tile-heart { opacity: 0; transform: scale(.7) }
+.liked-entry:hover .tile-play, .liked-entry:focus-visible .tile-play { opacity: 1; transform: none }
+.liked-entry[aria-pressed=true] { background: color-mix(in srgb,var(--ink) 13%,transparent) }
+.liked-entry[aria-pressed=true] .name > span { font-weight: 750 }
+/* Skinned transport: each button is an image cut out of the video, placed where the video has it. */
+.transport.skinned { inset: 0; width: auto; height: 100%; left: 0; top: 0; transform: none; pointer-events: none }
+.transport.skinned button { position: absolute; pointer-events: auto; aspect-ratio: auto; border-radius: 30% }
+.transport.skinned img { width: var(--img-w); height: auto; transform: scale(var(--buttons)); pointer-events: none; -webkit-user-drag: none }
