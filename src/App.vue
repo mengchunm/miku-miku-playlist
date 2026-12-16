@@ -479,7 +479,7 @@ function prefetch() {
   const ahead = mode.value === 'mv'
     ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
     : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  const upcoming = ahead.map(next => next.likedAtlas && songOf(next.id)?.liked ? likedArt(next) : next)
+  const upcoming = ahead.map(next => next.likedAtlas && mode.value === 'songs' && songOf(next.id)?.liked ? likedArt(next) : next)
   if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
@@ -565,7 +565,8 @@ function stopInk() {
 function likedArt(s: Scene): Scene { return { ...s, atlasSuffix: '-liked' } }
 const activeArt = computed(() => {
   const s = scene.value
-  return s?.likedAtlas && likeTarget.value?.liked ? likedArt(s) : s
+  // As the heart shows it: while the MV plays, the video's own art.
+  return s?.likedAtlas && heartLiked.value ? likedArt(s) : s
 })
 function thumb(s: Scene, liked?: boolean) {
   return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')

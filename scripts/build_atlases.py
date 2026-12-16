@@ -115,6 +115,13 @@ def build(s):
         (out / '02-liked.webp').write_bytes(encode(sheet, quality))
         liked_frame(cover, COVER[:2]).resize((192, 192), Image.Resampling.LANCZOS).save(out / '02-liked-thumb.webp', quality=90)
         extra['likedAtlas'] = True
+    if s == 31:
+        # アンノウン・マザーグース: liked, the grey heart she holds turns rose and peach.
+        from mother_goose import recolour
+        liked = Image.fromarray(recolour(np.array(sheet), cell[0] / w))
+        (out / '31-liked.webp').write_bytes(encode(liked, 92))
+        Image.fromarray(recolour(np.array(cover.resize((192, 192), Image.Resampling.LANCZOS)), 192 / 728)).save(out / '31-liked-thumb.webp', quality=90)
+        extra['likedAtlas'] = True
     if s == 21:
         from hibikase import build_layers
         build_layers(load, out)

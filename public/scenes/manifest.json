@@ -30,7 +30,7 @@
  {"id": 28, "title": "暖沙", "bg": "#ebc497", "ink": "#42343c", "still": 15, "box": [30, 456, 894, 1052], "cols": 6, "rows": 5, "hold": 29},
  {"id": 29, "title": "失焦镜头", "bg": "#090008", "ink": "#e9ccd7", "still": 15, "box": [138, 441, 840, 773], "cols": 6, "rows": 5, "hold": 29},
  {"id": 30, "title": "横线纸速写", "bg": "#c8c8c8", "ink": "#101010", "still": 3, "box": [140, 468, 875, 754], "cols": 6, "rows": 5, "hold": 29},
- {"id": 31, "title": "黑白倒影", "bg": "#f9f9f9", "ink": "#353535", "still": 18, "box": [143, 460, 830, 929], "cols": 6, "rows": 5, "hold": 29},
+ {"likedAtlas": true, "id": 31, "title": "黑白倒影", "bg": "#f9f9f9", "ink": "#353535", "still": 18, "box": [143, 460, 830, 929], "cols": 6, "rows": 5, "hold": 29},
  {"id": 32, "title": "蓝色碎片", "bg": "#aeddfc", "ink": "#435fab", "still": 2, "box": [141, 460, 931, 740], "cols": 6, "rows": 5, "hold": 29},
  {"id": 33, "title": "橘衣抱膝", "bg": "#282828", "ink": "#ffffff", "still": 15, "box": [143, 464, 793, 734], "cols": 6, "rows": 5, "hold": 29},
  {"id": 34, "title": "粉色光环", "bg": "#fc009f", "ink": "#feecf4", "still": 12, "box": [142, 460, 796, 740], "cols": 6, "rows": 5, "hold": 29},
