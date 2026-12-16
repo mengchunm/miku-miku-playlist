@@ -4,8 +4,6 @@ dist/
 *.mkv
 .DS_Store
 __pycache__/
-public/music/
-public/lyrics/
 backup/
 *.pyc
 .env
