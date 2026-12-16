@@ -32,6 +32,30 @@ function assetVersions(): Plugin {
   }
 }
 
+// First visit: the player's manifests and PixiJS start downloading with the
+// HTML, not after the main script has run (they were ~0.7 s later on a phone).
+// Same URLs the app requests (src/assets.ts ?v=, the PixiJS chunk).
+function firstPreloads(): Plugin {
+  const manifests = ['scenes/manifest.json', 'controls/manifest.json', 'songs.json']
+  return {
+    name: 'first-preloads',
+    apply: 'build',
+    transformIndexHtml(html, ctx) {
+      if (!ctx.filename.endsWith('index.html') || !ctx.bundle) return
+      const tags = manifests.map(name => {
+        const v = createHash('md5').update(readFileSync(join('public', name))).digest('hex').slice(0, 8)
+        return { tag: 'link', attrs: { rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: `./${name}?v=${v}` }, injectTo: 'head' as const }
+      })
+      for (const chunk of Object.values(ctx.bundle)) {
+        if (chunk.type === 'chunk' && chunk.isDynamicEntry && !chunk.fileName.includes('webworker') && chunk.moduleIds.some(id => id.includes('/node_modules/pixi.js/'))) {
+          tags.push({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: '', href: `./${chunk.fileName}` } as never, injectTo: 'head' })
+        }
+      }
+      return tags
+    },
+  }
+}
+
 // Four seconds of MV controls in one cacheable file. Each record is a name length,
 // UTF-8 name, big-endian byte length and the original image, without re-encoding.
 function mvSkins(): Plugin {
@@ -99,7 +123,7 @@ function submitGuide(): Plugin {
 // (submit.html) and its review (review.html), relative to the project root.
 const api = `http://127.0.0.1:${process.env.MIKU_PORT || 8787}`
 export default defineConfig({
-  plugins: [vue(), assetVersions(), mvSkins(), submitGuide()], base: './',
+  plugins: [vue(), assetVersions(), mvSkins(), submitGuide(), firstPreloads()], base: './',
   // /api and /u go to the submission server (server/server.ts, MIKU_DEV=1) in development and tests.
   server: { proxy: { '/api': api, '/u/': api } },
   preview: { proxy: { '/api': api, '/u/': api } },
