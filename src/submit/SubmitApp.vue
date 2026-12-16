@@ -302,7 +302,7 @@ body { margin: 0; background: #f6f5f2; color: #1c1d21; font: 15px/1.6 -apple-sys
 .submit header h1 { margin: 6px 0 2px; font-size: 26px }
 .submit header p { margin: 0 0 16px; opacity: .7 }
 .top { display: flex; justify-content: space-between; gap: 12px }
-.back { color: inherit; opacity: .6; text-decoration: none; font-size: 14px }
+.back { color: inherit; opacity: .6; text-decoration: none; font-size: 14px; padding: 10px 0; margin: -10px 0 } /* taller tap area, same layout */
 nav { display: flex; gap: 6px; margin-bottom: 18px; overflow-x: auto; scrollbar-width: none }
 nav button { white-space: nowrap }
 nav button { border: 0; background: #e8e6e1; border-radius: 999px; padding: 7px 16px; font: inherit; cursor: pointer }
@@ -313,6 +313,7 @@ nav button[aria-selected=true] { background: #1c1d21; color: #fff }
 @media (max-width: 520px) {
   .submit { padding: 18px 12px 48px }
   .submit header h1 { font-size: 22px }
+  nav { gap: 4px } /* all four tabs fit from 375 px wide; narrower phones scroll the row */
   nav button { padding: 6px 12px; font-size: 14px }
   .card { padding: 16px; border-radius: 14px }
   .drop { padding: 22px 12px }
