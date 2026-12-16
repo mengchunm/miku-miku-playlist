@@ -262,6 +262,17 @@ export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Sc
   function scheduleWarm() {
     if (warming) return
     warming = true
+    // Nothing to show while the page is hidden (a song may change in the
+    // background): uploads wait until it is visible again.
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', function resume() {
+        if (document.hidden) return
+        document.removeEventListener('visibilitychange', resume)
+        warming = false
+        scheduleWarm()
+      })
+      return
+    }
     // One cell per task: an idle callback can run several queued ones back to back.
     setTimeout(() => idle ? idle(warmNext, { timeout: 200 }) : warmNext(), 20)
   }
