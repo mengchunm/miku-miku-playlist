@@ -1610,7 +1610,8 @@ onUnmounted(() => {
         </div>
       </section>
       <button class="option" aria-label="添加本地音乐" @click="panel = ''; files?.click()"><FolderOpen/>添加本地音乐</button>
-      <button class="option" :aria-pressed="clean" @click="clean = !clean">
+      <!-- Hiding closes the sheet so the result shows at once (⋮ stays to bring it back). -->
+      <button class="option" :aria-pressed="clean" @click="clean = !clean; if (clean) panel = ''">
         <Eye v-if="clean"/><EyeOff v-else/>{{ clean ? '显示界面' : '隐藏界面' }}
       </button>
       <button v-if="canFullscreen" class="option" :aria-pressed="fullscreen" @click="toggleFullscreen">
