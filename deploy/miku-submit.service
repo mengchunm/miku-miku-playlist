@@ -8,7 +8,8 @@ User=miku
 Group=miku
 Environment=MIKU_DATA=/var/lib/miku-submit
 Environment=MIKU_ORIGIN=https://miku.oqwqo.com
-ExecStart=/usr/bin/node /opt/miku-submit/miku-submit.mjs
+# Node 22+; a copy under /opt so the sandboxed user needs nothing from home directories.
+ExecStart=/opt/miku-submit/bin/node /opt/miku-submit/miku-submit.mjs
 Restart=on-failure
 NoNewPrivileges=true
 ProtectSystem=strict
