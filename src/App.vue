@@ -1075,6 +1075,41 @@ function swipeUp(e: PointerEvent) {
     el?.classList.remove('dragging')
   }, ms)
 }
+// Pull the full-screen lyrics down by their header to close them, like a native
+// sheet: it follows the finger (with resistance upwards), then closes or settles.
+const sheetEl = ref<HTMLElement>()
+let sheetDrag: { id: number, y: number, lastY: number, lastT: number, vy: number } | null = null
+function sheetDown(e: PointerEvent) {
+  if ((e.target as Element).closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return
+  sheetDrag = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, vy: 0 }
+  try { (e.currentTarget as Element).setPointerCapture(e.pointerId) } catch { /* pointer already gone */ }
+  sheetEl.value?.style.setProperty('transition', 'none')
+}
+function sheetMove(e: PointerEvent) {
+  const d = sheetDrag
+  if (!d || d.id !== e.pointerId) return
+  const dt = e.timeStamp - d.lastT
+  if (dt > 0) d.vy = .7 * (e.clientY - d.lastY) / dt + .3 * d.vy
+  d.lastY = e.clientY
+  d.lastT = e.timeStamp
+  const dy = e.clientY - d.y
+  const y = dy > 0 ? dy : -Math.sqrt(-dy) * 2
+  const el = sheetEl.value
+  if (el) el.style.transform = `translateY(${Math.round(y * devicePixelRatio) / devicePixelRatio}px)`
+}
+function sheetUp(e: PointerEvent) {
+  const d = sheetDrag
+  sheetDrag = null
+  const el = sheetEl.value
+  if (!d || d.id !== e.pointerId || !el) return
+  const dy = e.clientY - d.y, vy = e.timeStamp - d.lastT > 90 ? 0 : d.vy
+  const close = e.type !== 'pointercancel' && (dy > Math.min(140, el.clientHeight * .22) || (vy > .5 && dy > 16))
+  const ms = close ? Math.max(140, Math.min(300, (el.clientHeight - dy) / Math.max(1.4, vy))) : 320
+  el.style.transition = `transform ${Math.round(ms)}ms cubic-bezier(.32,.72,0,1)`
+  el.style.transform = close ? 'translateY(100%)' : ''
+  if (close) setTimeout(() => { lyricsOpen.value = false }, ms)
+  else setTimeout(() => { if (!sheetDrag) el.style.transition = '' }, ms)
+}
 const sceneSteps = computed(() => mode.value === 'mv' && queue.value.length === 1)
 function step(delta: number) {
   if (sceneSteps.value) {
@@ -1512,7 +1547,7 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <Transition name="fade">
+    <Transition name="pop">
     <aside v-if="panel === 'share'" class="sheet share" role="dialog" aria-label="参与项目">
       <div class="heading"><b>参与项目</b><button aria-label="关闭" @click="panel = ''"><X/></button></div>
       <section class="group">
@@ -1569,8 +1604,8 @@ onUnmounted(() => {
     </Transition>
 
     <Transition name="rise">
-      <section v-if="lyricsOpen" class="lyrics-sheet" role="dialog" aria-label="歌词">
-        <div class="lyrics-head">
+      <section v-if="lyricsOpen" ref="sheetEl" class="lyrics-sheet" role="dialog" aria-label="歌词">
+        <div class="lyrics-head" @pointerdown="sheetDown" @pointermove="sheetMove" @pointerup="sheetUp" @pointercancel="sheetUp">
           <span class="name"><b>{{ track.title }}<em v-if="zh(track)" class="zh">{{ zh(track) }}</em></b><small v-if="track.artist">{{ track.artist }}</small></span>
           <button aria-label="关闭歌词" title="关闭歌词" @click="lyricsOpen = false"><X/></button>
         </div>

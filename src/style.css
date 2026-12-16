@@ -30,7 +30,7 @@ nav button, .heading button { width: 40px; height: 40px }
 nav svg { width: 21px; height: 21px; stroke-width: 1.9 }
 
 /* Playlist sidebar: a column on desktop, a drawer over the player on phones. */
-.playlist { position: absolute; z-index: 5; left: var(--edge); top: 28px; bottom: 28px; width: var(--side-w); display: flex; flex-direction: column; border-radius: 20px; background: color-mix(in srgb,var(--ink) 5%,transparent); transition: transform .3s, opacity .3s, visibility .3s, background .24s }
+.playlist { position: absolute; z-index: 5; left: var(--edge); top: 28px; bottom: 28px; width: var(--side-w); display: flex; flex-direction: column; border-radius: 20px; background: color-mix(in srgb,var(--ink) 5%,transparent); transition: transform .38s cubic-bezier(.32,.72,0,1), opacity .3s, visibility .38s, background .24s }
 main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))); opacity: 0; visibility: hidden }
 .playlist-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 18px 8px; font-size: 15px }
 .playlist-head small { opacity: .55; font-variant-numeric: tabular-nums; margin-left: auto }
@@ -320,8 +320,17 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .lyrics-sheet .lyrics-list .credits b { font-size: 28px }
 .lyrics-sheet .lyrics-list .credits span { font-size: 18px }
 .lyrics-sheet .lyrics-list .credits small { font-size: 14px }
-.rise-enter-active,.rise-leave-active { transition: opacity .25s, transform .25s }
-.rise-enter-from,.rise-leave-to { opacity: 0; transform: translateY(28px) }
+/* Native-style sheets: the lyrics slide up the whole height on the iOS sheet curve
+   (closing is quicker); the settings pop from their button's corner, the + sheet
+   from the centre. Only transform and opacity animate. */
+.rise-enter-active { transition: transform .46s cubic-bezier(.32,.72,0,1) }
+.rise-leave-active { transition: transform .3s cubic-bezier(.32,.72,0,1) }
+.sheet.pop-enter-active { transition: opacity .2s ease-out, transform .28s cubic-bezier(.32,.72,0,1), background .24s, color .24s }
+.sheet.pop-leave-active { transition: opacity .16s ease-in, transform .16s ease-in }
+.pop-enter-from,.pop-leave-to { opacity: 0; transform: scale(.92) }
+.sheet:not(.share) { transform-origin: calc(100% - 16px) 0 }
+.rise-enter-from,.rise-leave-to { transform: translateY(100%) }
+.lyrics-head { touch-action: none; cursor: grab }
 .transport svg { fill: currentColor; width: clamp(24px,7.4cqw,43px) }
 .transport .play { width: max(46px,12cqw) }
 .transport .play svg { width: clamp(29px,8.7cqw,52px); stroke-width: 1.5 }
@@ -338,7 +347,7 @@ main.focus .focus-toggle svg { rotate: 180deg }
 /* 隐藏界面: the playlist, lyrics and the MV / 歌单 switch go away (the card keeps all its icons). */
 main.clean .playlist, main.clean .scrim, main.clean .list-catcher, main.clean .lyrics-panel, main.clean .modes { display: none }
 /* Settings (⋮): follows the song's colours — page paper behind frosted glass, readable ink. */
-.sheet { --ink: var(--read); --soft: color-mix(in srgb,var(--read) 9%,transparent); color: var(--ink); position: absolute; z-index: 8; width: 300px; max-height: calc(100% - 108px); overflow: auto; right: var(--edge); top: 84px; background: color-mix(in srgb,var(--paper) 84%,transparent); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); border: 1px solid color-mix(in srgb,var(--read) 14%,transparent); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 14px 48px #0000002e; font-size: 14px; transition: background .24s, color .24s }
+.sheet { --ink: var(--read); --soft: color-mix(in srgb,var(--read) 9%,transparent); color: var(--ink); position: absolute; z-index: 8; width: 300px; max-height: calc(100% - 108px); overflow: auto; right: var(--edge); top: 84px; background: var(--paper); /* solid: WebKit's backdrop blur skips the WebGL card, which showed through sharply */ border: 1px solid color-mix(in srgb,var(--read) 14%,transparent); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 14px 48px #0000002e; font-size: 14px; transition: background .24s, color .24s }
 .heading { justify-content: space-between; font-size: 17px; margin-bottom: 6px }
 .heading button { width: 31px; height: 31px; margin-right: -5px }
 .sheet svg { width: 18px; height: 18px }
@@ -350,7 +359,7 @@ main.clean .playlist, main.clean .scrim, main.clean .list-catcher, main.clean .l
 .option { width: 100%; border-radius: 10px; gap: 9px; font-size: 14px; min-height: 40px; justify-content: flex-start; padding: 9px; text-align: left }
 .sheet .option { margin-top: 10px; background: var(--soft) }
 /* The + sheet: centred over the player, same paper and ink as the settings. */
-.sheet.share { width: min(340px, calc(100vw - 32px)); left: 50%; right: auto; top: 50%; translate: -50% -50%; max-height: calc(100% - 48px); background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; z-index: 12 }
+.sheet.share { width: min(340px, calc(100vw - 32px)); left: 50%; right: auto; top: 50%; translate: -50% -50%; max-height: calc(100% - 48px); z-index: 12 }
 main:not(.wide) .sheet.share { top: 50%; right: auto }
 .sheet.share .group { margin-top: 14px }
 .sheet.share .group .option { margin-top: 7px; min-height: 52px }
