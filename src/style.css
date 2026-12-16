@@ -11,7 +11,7 @@ body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none }
 .status-edge { position: fixed; top: 0; left: 0; right: 0; height: 12px; z-index: 1; pointer-events: none }
 body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang SC', sans-serif }
 /* --left / --right: room taken by the desktop playlist sidebar and lyrics column; the player centers in between. */
-main { --edge: clamp(22px,3.3vw,64px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(240px,25.5vw,410px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: color .24s; user-select: none }
+main { --edge: max(clamp(22px,3.3vw,64px), env(safe-area-inset-left), env(safe-area-inset-right)); --safe-bottom: env(safe-area-inset-bottom, 0px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(240px,25.5vw,410px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: color .24s; user-select: none }
 /* Both directions follow the one-second card replay. */
 main.petal-replay { transition: color .24s }
 main[data-scene="34"] { transition: background 40ms linear, color .18s }
@@ -30,7 +30,7 @@ nav button, .heading button { width: 40px; height: 40px }
 nav svg { width: 21px; height: 21px; stroke-width: 1.9 }
 
 /* Playlist sidebar: a column on desktop, a drawer over the player on phones. */
-.playlist { position: absolute; z-index: 5; left: var(--edge); top: 28px; bottom: 28px; width: var(--side-w); display: flex; flex-direction: column; border-radius: 20px; background: color-mix(in srgb,var(--ink) 5%,transparent); transition: transform .38s cubic-bezier(.32,.72,0,1), opacity .3s, visibility .38s, background .24s }
+.playlist { position: absolute; z-index: 5; left: var(--edge); top: 28px; bottom: max(28px, var(--safe-bottom)); width: var(--side-w); display: flex; flex-direction: column; border-radius: 20px; background: color-mix(in srgb,var(--ink) 5%,transparent); transition: transform .38s cubic-bezier(.32,.72,0,1), opacity .3s, visibility .38s, background .24s }
 main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))); opacity: 0; visibility: hidden }
 .playlist-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 18px 8px; font-size: 15px }
 .playlist-head small { opacity: .55; font-variant-numeric: tabular-nums; margin-left: auto }
@@ -69,7 +69,7 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .fade-enter-from,.fade-leave-to { opacity: 0 }
 
 /* Desktop lyrics column; paints below the player so characters stay on top. */
-.lyrics-panel { position: absolute; right: var(--edge); top: 28px; bottom: 28px; width: var(--lyrics-w) }
+.lyrics-panel { position: absolute; right: var(--edge); top: 28px; bottom: max(28px, var(--safe-bottom)); width: var(--lyrics-w) }
 .lyrics-list { position: relative; height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; container-type: size; -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent) }
 .lyrics-list::-webkit-scrollbar { display: none }
 .lyrics-wrap { position: relative; height: 100% }
@@ -307,7 +307,7 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .lyric-enter-active,.lyric-leave-active { transition: opacity .18s, transform .18s }
 .lyric-enter-from { opacity: 0; transform: translateY(5px) }
 .lyric-leave-to { opacity: 0; transform: translateY(-5px) }
-.lyrics-sheet { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); padding: max(16px,env(safe-area-inset-top)) 5vw max(12px,env(safe-area-inset-bottom)) }
+.lyrics-sheet { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); padding: max(16px,env(safe-area-inset-top)) max(5vw, env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) }
 .lyrics-head { display: flex; align-items: center; gap: 12px; padding: 6px 0 10px }
 .lyrics-head .name { flex: 1; min-width: 0; display: grid; gap: 2px }
 .lyrics-head b, .lyrics-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -385,12 +385,15 @@ main:not(.wide) .player { top: 48% }
 main:not(.wide) { --below: calc(52dvh - var(--size) * .78) }
 main:not(.wide) .sheet { top: 68px; right: var(--edge); max-width: 90vw }
 @media(max-height:540px) and (orientation:landscape) {
-  main:not(.wide) { --size: 49dvh }
+  /* Room under the card for the two-line title, above the home indicator. */
+  main:not(.wide) { --size: calc(42dvh - var(--safe-bottom) * .5) }
   main:not(.wide) header { top: 10px }
-  main:not(.wide) .player { top: 53% }
+  /* The narrower card would crowd ⌄ · MV/歌单 · ⋮: landscape has room on the sides. */
+  main:not(.wide) .topline { width: 150%; left: -25% }
+  main:not(.wide) .player { top: calc(50.5% - var(--safe-bottom) * .5) }
   main:not(.wide) { --below: 0px }
 }
-main:not(.wide) .playlist { left: 0; top: 0; bottom: 0; z-index: 9; width: min(84vw,340px); border-radius: 0 22px 22px 0; padding-top: env(safe-area-inset-top); background: color-mix(in srgb,var(--ink) 4%,var(--paper)); box-shadow: 8px 0 40px #00000024 }
+main:not(.wide) .playlist { left: 0; top: 0; bottom: 0; z-index: 9; width: min(84vw,340px); border-radius: 0 22px 22px 0; padding-top: env(safe-area-inset-top); padding-bottom: var(--safe-bottom); padding-left: env(safe-area-inset-left); background: color-mix(in srgb,var(--ink) 4%,var(--paper)); box-shadow: 8px 0 40px #00000024 }
 main:not(.wide) .playlist-head { padding-top: 22px }
 @media(prefers-reduced-motion:reduce) { * { transition: none !important } }
 
