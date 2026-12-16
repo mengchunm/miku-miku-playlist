@@ -874,17 +874,20 @@ function tick() {
   if (!audio.value!.paused) raf = requestAnimationFrame(tick)
 }
 let warmTimer = 0
-// Once the current song has a good lead (or is fully loaded), buffer the start of the
-// next one so switching starts at once; before that it would only compete for bandwidth.
-function scheduleWarm() {
+// Once the current song has a lead (or is fully loaded), buffer the start of the
+// next one so switching starts at once; before that it would only compete for
+// bandwidth. 15 s of lead covers fetching the next 30 s (~1.2 MB) even at the
+// ~0.5 MB/s measured on a slow link; checked soon after a start so a quick
+// second skip is warm too (40 s / every 2 s left it cold for several seconds).
+function scheduleWarm(first = true) {
   clearTimeout(warmTimer)
   warmTimer = window.setTimeout(() => {
     const a = audio.value
     if (!a || a.paused) return
     const ahead = bufferedAhead(a)
-    if (ahead >= 40 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
-    else scheduleWarm()
-  }, 2000)
+    if (ahead >= 15 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
+    else scheduleWarm(false)
+  }, first ? 600 : 1500)
 }
 function started() {
   buffering.value = false
