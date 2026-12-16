@@ -1006,19 +1006,74 @@ function neighbor(delta: number, wrap: boolean) {
   }
 }
 // Swipe the card left / right (touch or pen) for the next / previous song.
-// Controls keep their own gestures; a mostly vertical move is left to scrolling.
-let swipeStart: { id: number, x: number, y: number, t: number } | null = null
+// The card follows the finger (compositor-only `translate` on the card layers),
+// then flies out and the next song comes in, or springs back. Controls keep
+// their own gestures; a mostly vertical move is left to scrolling.
+const playerEl = ref<HTMLElement>()
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+interface Swipe { id: number, x: number, y: number, t: number, lastX: number, lastT: number, vx: number, dragging: boolean }
+let swipeStart: Swipe | null = null, settleTimer = 0
+function setDrag(x: number, ms = 0, ease = 'cubic-bezier(.2,.8,.2,1)') {
+  const el = playerEl.value
+  if (!el) return
+  el.style.setProperty('--drag-ease', ms ? `translate ${ms}ms ${ease}` : 'none')
+  el.style.setProperty('--drag', `${Math.round(x * devicePixelRatio) / devicePixelRatio}px`)
+}
 function swipeDown(e: PointerEvent) {
   const target = e.target as Element
-  swipeStart = e.pointerType === 'mouse' || target.closest('button, input, a, .tools, .progress, .transport, .modes') ? null
-    : { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }
+  if (e.pointerType === 'mouse' || target.closest('button, input, a, .tools, .progress, .transport, .modes')) { swipeStart = null; return }
+  swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, lastX: e.clientX, lastT: e.timeStamp, vx: 0, dragging: false }
+}
+function swipeMove(e: PointerEvent) {
+  const s = swipeStart
+  if (!s || s.id !== e.pointerId) return
+  const dx = e.clientX - s.x, dy = e.clientY - s.y
+  if (!s.dragging) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipeStart = null; return }
+    if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) return
+    s.dragging = true
+    clearTimeout(settleTimer)
+    try { playerEl.value?.setPointerCapture(e.pointerId) } catch { /* already released */ }
+    playerEl.value?.classList.add('dragging')
+  }
+  const dt = e.timeStamp - s.lastT
+  if (dt > 0) s.vx = .7 * (e.clientX - s.lastX) / dt + .3 * s.vx
+  s.lastX = e.clientX
+  s.lastT = e.timeStamp
+  if (!reducedMotion.matches) setDrag(dx)
 }
 function swipeUp(e: PointerEvent) {
-  const start = swipeStart
+  const s = swipeStart
   swipeStart = null
-  if (!start || e.type === 'pointercancel' || start.id !== e.pointerId || e.timeStamp - start.t > 700) return
-  const dx = e.clientX - start.x, dy = e.clientY - start.y
-  if (Math.abs(dx) > Math.max(48, Math.min(96, innerWidth * .12)) && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1)
+  if (!s || s.id !== e.pointerId) return
+  const dx = e.clientX - s.x, dy = e.clientY - s.y
+  const cancelled = e.type === 'pointercancel'
+  if (!s.dragging) {
+    // A fast flick can end before any move event: the plain distance test.
+    if (!cancelled && e.timeStamp - s.t <= 700 && Math.abs(dx) > Math.max(48, Math.min(96, innerWidth * .12)) && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1)
+    return
+  }
+  const el = playerEl.value
+  const width = el?.clientWidth || innerWidth
+  // Release velocity decays if the finger rested before lifting.
+  const vx = e.timeStamp - s.lastT > 90 ? 0 : s.vx
+  const go = !cancelled && (Math.abs(dx) > Math.min(96, width * .22) || (Math.abs(vx) > .45 && Math.sign(vx) === Math.sign(dx) && Math.abs(dx) > 24))
+  clearTimeout(settleTimer)
+  if (!go) {
+    setDrag(0, 260, 'cubic-bezier(.3,1.25,.5,1)')
+    settleTimer = window.setTimeout(() => el?.classList.remove('dragging'), 280)
+    return
+  }
+  const dir = dx < 0 ? 1 : -1
+  // Fly out with the release speed (at least as fast as the finger moved).
+  const out = -dir * width * .9
+  const ms = Math.max(110, Math.min(220, Math.abs(out - dx) / Math.max(1.2, Math.abs(vx))))
+  setDrag(out, ms, 'cubic-bezier(.25,.6,.4,1)')
+  settleTimer = window.setTimeout(() => {
+    step(dir)
+    setDrag(0)
+    el?.classList.remove('dragging')
+  }, ms)
 }
 const sceneSteps = computed(() => mode.value === 'mv' && queue.value.length === 1)
 function step(delta: number) {
@@ -1374,7 +1429,7 @@ onUnmounted(() => {
       </aside>
     </Transition>
 
-    <section class="player" :class="{ hit, swaying }" :style="[motionStyle || {}, { translate: sway }]" aria-label="音乐播放器" @pointerdown.self="panel = ''" @pointerdown.passive="swipeDown" @pointerup.passive="swipeUp" @pointercancel="swipeUp">
+    <section ref="playerEl" class="player" :class="{ hit, swaying }" :style="[motionStyle || {}, { translate: sway }]" aria-label="音乐播放器" @pointerdown.self="panel = ''" @pointerdown.passive="swipeDown" @pointermove.passive="swipeMove" @pointerup.passive="swipeUp" @pointercancel="swipeUp">
       <div class="topline row">
         <button class="focus-toggle" :aria-label="focus ? '退出专注歌词' : '专注歌词'" :title="mode === 'mv' ? '专注歌词（切到歌单模式，显示这首歌的歌词）' : focus ? '退出专注歌词' : '专注歌词'" :aria-pressed="focus" @click="toggleFocus"><ChevronDown/></button>
         <button aria-label="更多选项" title="更多选项" @click="togglePanel('more')"><EllipsisVertical/></button>
