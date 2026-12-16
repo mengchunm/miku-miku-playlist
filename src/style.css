@@ -22,6 +22,8 @@ main.lyrics-open { --right: calc(var(--edge) + var(--lyrics-w)) }
 button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font: inherit; color: inherit; border: 0; padding: 0; background: transparent; border-radius: 50%; cursor: pointer; transition: background .16s, transform .16s; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
 button:focus-visible, input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px }
 button:active { transform: scale(.93) }
+/* Presses show at once (release keeps the softer .16s). */
+button:active, .item:active { transition-duration: 60ms }
 svg { display: block; flex-shrink: 0 }
 header { display: flex; position: absolute; top: max(26px,env(safe-area-inset-top)); left: var(--edge); right: var(--edge); align-items: center; justify-content: flex-end; pointer-events: none; z-index: 6 }
 nav,.row,.heading,.option { display: flex; align-items: center }
@@ -35,7 +37,8 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .playlist-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 18px 8px; font-size: 15px }
 .playlist-head small { opacity: .55; font-variant-numeric: tabular-nums; margin-left: auto }
 .playlist-head .collapse { align-self: center; width: 30px; height: 30px; margin: -6px -8px -6px 6px; border-radius: 9px; opacity: .55 }
-.playlist-head .collapse:hover, .playlist-head .collapse:focus-visible { opacity: 1 }
+.playlist-head .collapse:focus-visible { opacity: 1 }
+@media(hover:hover) { .playlist-head .collapse:hover { opacity: 1 } }
 .playlist-head .collapse svg { width: 18px; height: 18px }
 /* Catches a click outside the floating list (wide, not roomy) to close it. */
 .list-catcher { position: absolute; inset: 0; z-index: 6 }
@@ -48,8 +51,11 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .item .name > span, .item .name > .zh, .item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .item .title i { font-style: normal }
 /* Hovered titles too long for the row scroll to their end (see marquee() in App.vue). */
-.item:hover .title.overflowing { text-overflow: clip }
-.item:hover .title.overflowing i { display: inline-block; animation: marquee var(--marquee) ease-in-out .4s infinite alternate }
+/* Touch screens keep :hover after a tap: hover-only effects need a real pointer. */
+@media(hover:hover) {
+  .item:hover .title.overflowing { text-overflow: clip }
+  .item:hover .title.overflowing i { display: inline-block; animation: marquee var(--marquee) ease-in-out .4s infinite alternate }
+}
 @keyframes marquee { 0%, 15% { transform: none } 85%, 100% { transform: translateX(var(--shift)) } }
 .item .name > span { font-size: 14.5px; font-weight: 560; line-height: 1.3 }
 .item .name > .zh { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; opacity: .88 }
@@ -406,8 +412,12 @@ main:not(.wide) .playlist-head { padding-top: 22px }
 .liked-tile { width: 44px; height: 44px; flex-shrink: 0; display: grid; place-items: center }
 .liked-tile svg { grid-area: 1 / 1; width: 24px; height: 24px; fill: none; stroke-width: 1.8; transition: opacity .16s, transform .16s }
 .liked-tile .tile-play { width: 22px; height: 22px; margin-left: 2px; opacity: 0; transform: scale(.7) }
-.liked-entry:hover .tile-heart, .liked-entry:focus-visible .tile-heart { opacity: 0; transform: scale(.7) }
-.liked-entry:hover .tile-play, .liked-entry:focus-visible .tile-play { opacity: 1; transform: none }
+.liked-entry:focus-visible .tile-heart { opacity: 0; transform: scale(.7) }
+.liked-entry:focus-visible .tile-play { opacity: 1; transform: none }
+@media(hover:hover) {
+  .liked-entry:hover .tile-heart { opacity: 0; transform: scale(.7) }
+  .liked-entry:hover .tile-play { opacity: 1; transform: none }
+}
 .liked-entry[aria-pressed=true] { background: color-mix(in srgb,var(--ink) 13%,transparent) }
 .liked-entry[aria-pressed=true] .name > span { font-weight: 750 }
 /* Skinned transport: each button is an image cut out of the video, placed where the video has it. */

@@ -10,3 +10,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && isSecureContext
   && new URLSearchParams(location.search).get('embed') !== '1') {
   addEventListener('load', () => { navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {}) })
 }
+
+// iOS Safari only applies :active (the press feedback) when a touchstart
+// listener exists.
+document.addEventListener('touchstart', () => {}, { passive: true })
