@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
 import { createFader } from './fade'
-import { createStage, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
+import { createStage, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
@@ -457,13 +457,24 @@ function replay(from = 0, petals = false) {
   songFrame.value = from
   introRaf = requestAnimationFrame(animate)
 }
+// True from an intro's first frame until it rests (or its loop starts):
+// meanwhile only the scene on screen loads (see prefetch).
+let introBusy = false
+function settleIntro() {
+  if (!introBusy) return
+  introBusy = false
+  setIntroRunning(false)
+  setTimeout(prefetch, 250)
+}
 function animate(now: number) {
   introRaf = 0
-  if (mode.value !== 'songs') { intro = 'done'; return }
+  if (mode.value !== 'songs') { intro = 'done'; settleIntro(); return }
   if (intro === 'waiting') {
     render()
     if (!loaded.value) return // the stage's onReady resumes
     intro = 'running'
+    introBusy = true
+    setIntroRunning(true)
     introStart = now - introFrom * 1000 / 30
   }
   const elapsed = (now - introStart) / 1000
@@ -472,11 +483,13 @@ function animate(now: number) {
   const loop = loopScene.value
   if (n < 30 || loop) {
     looping.value = n >= 30
+    if (n >= 30) settleIntro()
     songFrame.value = n >= 30 && loop ? loop.first + (n - 30) % (loop.last - loop.first + 1) : n
     introRaf = requestAnimationFrame(animate)
   } else {
     songFrame.value = rest()
     intro = 'done'
+    settleIntro()
     petalReplay.value = false
     swaying.value = false
   }
@@ -489,6 +502,7 @@ function showScene(i: number, animated: boolean) {
   if (animated) return replay()
   cancelAnimationFrame(introRaf)
   intro = 'done'
+  settleIntro()
   songFrame.value = rest()
 }
 
@@ -545,7 +559,11 @@ function prefetch() {
     if (next.sleeve && !liked) return plainSleeve(next)
     return next.likedAtlas && liked ? likedArt(next) : next
   })
-  if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
+  // Until a song's intro has played, the other songs wait: their atlases
+  // (download, decode, upload) landed in the intro's last frames and made
+  // phones stutter. settleIntro() calls prefetch() again.
+  if (introBusy || (mode.value === 'songs' && !loaded.value)) upcoming.length = 0
+  else if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
   if (current.sleeve) upcoming.unshift(current.atlasSuffix ? scene.value! : plainSleeve(current))
@@ -665,6 +683,8 @@ function thumb(s: Scene, liked?: boolean) {
   if (s.sleeve && !liked) return sceneFile(s, '-sleeve-thumb')
   return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')
 }
+// A song that loads without its intro playing (paused): the other songs may load now.
+watch(loaded, ready => { if (ready && !introBusy && intro !== 'waiting') setTimeout(prefetch, 250) })
 watch([activeArt, mode], ([current], [previous]) => {
   if (current?.id !== previous?.id) loaded.value = false
   prefetch()

@@ -44,6 +44,9 @@ const stageOffset = (stageWidth - 1080) / 2
 const pivotX = 540, pivotY = 830
 // Atlases kept in memory: the current scene, up to four upcoming (MV mode), and spares.
 const cacheLimit = 7
+// While a song's intro plays, idle uploads only serve the scene on screen.
+let introRunning = false
+export function setIntroRunning(on: boolean) { introRunning = on }
 
 export function geometry(scene: Scene, layout: Layout) {
   const scale = layout.character / 100
@@ -243,10 +246,13 @@ export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Sc
   const warmQueue: [Atlas, number][] = []
   let warming = false
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+  let onScreen: Atlas | undefined
   function warmNext() {
     warming = false
     while (warmQueue.length) {
-      const [atlas, i] = warmQueue.shift()!
+      const at = introRunning ? warmQueue.findIndex(([atlas]) => atlas === onScreen) : 0
+      if (at < 0) { setTimeout(scheduleWarm, 200); return }
+      const [atlas, i] = warmQueue.splice(at, 1)[0]
       if (atlas.released || atlas.frames[i]) continue
       cell(atlas, i)
       break
@@ -278,6 +284,7 @@ export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Sc
     paint(atlas, _scene, frame, { x, y, w, h }) {
       const texture = cell(atlas, frame)
       if (!texture) return
+      onScreen = atlas
       sprite.texture = texture
       sprite.position.set(x, y)
       sprite.width = w
