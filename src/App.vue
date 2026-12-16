@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
-import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, type Scene, type Stage } from './stage'
+import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
@@ -152,11 +152,13 @@ function upcomingTrack(): Track | undefined {
 async function loadSongs() {
   const response = await fetch(asset('songs.json'))
   if (!response.ok) throw new Error(`songs ${response.status}`)
+  // Submitted songs (u/catalog.json) are fetched alongside, not after songs.json.
+  const users = embed ? Promise.resolve([]) : loadUserCatalog()
   const list: SongEntry[] = await response.json()
   catalog.push(...list.map(song => ({ key: `song-${song.scene}`, title: song.title_ja || song.title, titleZh: song.title_zh, artist: song.artist,
     src: song.file && asset(song.file), scene: song.scene, duration: song.duration,
     lyrics: song.lyrics && asset(song.lyrics), lyricOffset: song.lyric_offset ?? 0, liked: likedScenes.has(song.scene) })))
-  if (!embed) for (const entry of await loadUserCatalog()) addUserSong(entry)
+  for (const entry of await users) addUserSong(entry)
 }
 // A submitted song (src/usersongs.ts): its scene, controls and time style join the player's
 // tables under its own id, and it is listed after the video's songs. Returns its track.
@@ -433,6 +435,8 @@ function showScene(i: number, animated: boolean) {
 const coarse = matchMedia('(pointer: coarse)').matches
 function prefetch() {
   const list = scenes.value
+  // Before the stage exists (PixiJS still loading), the first atlas already downloads.
+  if (!renderer && scene.value) return preloadImages([sceneFile(activeArt.value ?? scene.value)], true)
   if (!renderer || !list.length) return
   // MV mode changes scene every second: keep more of the next seconds loaded. Songs
   // mode: the scenes of the next and previous songs in play order.
@@ -892,6 +896,7 @@ function onKey(e: KeyboardEvent) {
 }
 let stopLayoutSync = () => {}, stopTitleSync = () => {}
 onMounted(async () => {
+  warmStage()
   loadControls().then(value => {
     controlSet.value = value
     // Phones (data and memory) only load the current and upcoming scenes' icons.
@@ -986,7 +991,7 @@ onUnmounted(() => {
         <template v-if="mode === 'songs'">
           <li v-for="item in queue" :key="item.key">
             <button class="item" :class="{ missing: !item.src }" :aria-current="item === track" :title="item.src ? undefined : '没有音频，只切换画面'" @click="pick(item)">
-              <img v-if="sceneById(item.scene)" :src="thumb(sceneById(item.scene)!, item.liked)" alt="" :style="{ background: sceneById(item.scene)!.bg }">
+              <img v-if="sceneById(item.scene)" loading="lazy" decoding="async" :src="thumb(sceneById(item.scene)!, item.liked)" alt="" :style="{ background: sceneById(item.scene)!.bg }">
               <span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span><em v-if="zh(item)" class="zh">{{ zh(item) }}</em><small v-if="item.artist">{{ item.artist }}</small></span>
               <Heart v-if="item.liked" class="liked"/><span v-if="item.duration" class="length">{{ stamp(item.duration) }}</span>
             </button>
@@ -995,7 +1000,7 @@ onUnmounted(() => {
         <template v-else>
           <li v-for="(s, i) in scenes" :key="s.id">
             <button class="item" :aria-current="i === index" @click="choose(i)">
-              <img :src="thumb(s, songOf(s.id)?.liked)" alt="" :style="{ background: s.bg }">
+              <img loading="lazy" decoding="async" :src="thumb(s, songOf(s.id)?.liked)" alt="" :style="{ background: s.bg }">
               <span class="name"><span class="title" :title="songOf(s.id)?.title ?? s.title"><i>{{ songOf(s.id)?.title ?? s.title }}</i></span><em v-if="songOf(s.id) && zh(songOf(s.id)!)" class="zh">{{ zh(songOf(s.id)!) }}</em></span><span class="length">{{ stamp(s.id) }}</span>
             </button>
           </li>

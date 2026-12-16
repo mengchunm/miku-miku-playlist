@@ -151,11 +151,23 @@ function canvasStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void)
   }, onReady)
 }
 
-export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void): Promise<Stage> {
+// WebGL (PixiJS) when the GPU holds 4096 px textures, else Canvas 2D. Decided once, and
+// PixiJS (the largest download) is fetched at startup by warmStage(), in parallel with the
+// manifests and the first atlas instead of after them.
+let pixi: Promise<typeof import('pixi.js')> | null | undefined
+function webglPixi() {
+  if (pixi !== undefined) return pixi
   const probe = document.createElement('canvas').getContext('webgl2')
-  if (!probe || probe.getParameter(probe.MAX_TEXTURE_SIZE) < 4096) return canvasStage(canvas, onReady)
-  probe.getExtension('WEBGL_lose_context')?.loseContext()
-  const { Application, Rectangle, Sprite, Texture } = await import('pixi.js')
+  const ok = !!probe && probe.getParameter(probe.MAX_TEXTURE_SIZE) >= 4096
+  probe?.getExtension('WEBGL_lose_context')?.loseContext()
+  return pixi = ok ? import('pixi.js') : null
+}
+export function warmStage() { webglPixi()?.catch(() => {}) }
+
+export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void): Promise<Stage> {
+  const loading = webglPixi()
+  if (!loading) return canvasStage(canvas, onReady)
+  const { Application, Rectangle, Sprite, Texture } = await loading
   const app = new Application()
   await app.init({ canvas, width: stageWidth, height: stageHeight, backgroundAlpha: 0,
     autoStart: false, preference: 'webgl', eventMode: 'none', resolution: .8 })
