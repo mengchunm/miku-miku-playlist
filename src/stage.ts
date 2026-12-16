@@ -13,6 +13,8 @@ export interface Scene {
   hold?: number
   loop?: { first: number, last: number, box: Scene['box'], cols: number, rows: number }
   likedAtlas?: boolean
+  /** Normalized centre of the sleeve blossom in each cell of 千本桜. */
+  sleeve?: [number, number][]
   atlasSuffix?: string
   box: [number, number, number, number]
   cols: number
@@ -43,7 +45,7 @@ const pivotX = 540, pivotY = 830
 // Atlases kept in memory: the current scene, up to four upcoming (MV mode), and spares.
 const cacheLimit = 7
 
-function geometry(scene: Scene, layout: Layout) {
+export function geometry(scene: Scene, layout: Layout) {
   const scale = layout.character / 100
   const [bx, by, bw, bh] = scene.box
   const w = bw * scale, h = bh * scale
@@ -54,8 +56,29 @@ function geometry(scene: Scene, layout: Layout) {
   return { x: clamp(x, w, stageWidth), y: clamp(y, h, stageHeight), w, h }
 }
 
+type AtlasImage = HTMLImageElement | HTMLCanvasElement
+
+async function loadAtlas(scene: Scene): Promise<AtlasImage> {
+  async function decode(url: string) {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return image
+  }
+  if (scene.atlasSuffix !== '-sleeve') return decode(sceneFile(scene))
+  // Composite once, before either renderer displays the first frame.
+  const [base, patch] = await Promise.all([decode(sceneFile(scene, '')), decode(sceneFile(scene))])
+  const sheet = document.createElement('canvas')
+  sheet.width = base.width
+  sheet.height = base.height
+  const ctx = sheet.getContext('2d')!
+  ctx.drawImage(base, 0, 0)
+  ctx.drawImage(patch, 0, 0)
+  return sheet
+}
+
 interface Backend<R> {
-  prepare(image: HTMLImageElement, scene: Scene): R
+  prepare(image: AtlasImage, scene: Scene): R
   release(resource: R): void
   paint(resource: R, scene: Scene, frame: number, rect: ReturnType<typeof geometry>): void
 }
@@ -80,9 +103,7 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
       return cached.pending
     }
     const entry: Entry<R> = { scene, dropped: false, pending: Promise.resolve() }
-    const image = new Image()
-    image.src = key
-    entry.pending = image.decode().then(() => {
+    entry.pending = loadAtlas(scene).then(image => {
       if (entry.dropped || disposed) return
       entry.resource = backend.prepare(image, scene)
       onReady(scene)
@@ -140,9 +161,9 @@ function canvasStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void)
   canvas.width = stageWidth
   canvas.height = stageHeight
   const ctx = canvas.getContext('2d')!
-  return cachedStage<HTMLImageElement>({
+  return cachedStage<AtlasImage>({
     prepare: image => image,
-    release: image => { image.src = '' },
+    release: image => { if (image instanceof HTMLImageElement) image.src = ''; else image.width = 0 },
     paint(image, scene, frame, { x, y, w, h }) {
       const sw = image.width / scene.cols, sh = image.height / scene.rows
       ctx.clearRect(0, 0, stageWidth, stageHeight)

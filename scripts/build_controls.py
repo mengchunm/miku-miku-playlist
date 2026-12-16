@@ -321,7 +321,8 @@ def scribbled_pause(play, seed=30):
             x = left + bar_w * (k + .5) / 5
             points = [(x + rng.normal(0, .8), ys.min() + 2 + gh * j / 6 + rng.normal(0, .6)) for j in range(7)]
             pts = (np.array(points) * scale).astype(np.int32)
-            cv2.polylines(canvas, [pts], False, 255, int(2.2 * scale), cv2.LINE_AA)
+            # First approved sample: 14 px at 4×, retaining thin gaps between strokes.
+            cv2.polylines(canvas, [pts], False, 255, int(3.5 * scale), cv2.LINE_AA)
     a = cv2.resize(canvas, (w, h), interpolation=cv2.INTER_AREA)
     rgba = np.zeros((h, w, 4), np.uint8)
     rgba[..., :3] = colour
@@ -337,6 +338,140 @@ def filled(mask):
     cv2.floodFill(flood, None, (0, 0), 1)
     holes = (flood == 0)[1:-1, 1:-1]
     return mask | holes
+
+
+def hollow_pencil_knob(knob):
+    # Scene 30: remove the ruled paper and the static progress stroke. Follow
+    # the existing uneven outline, bridging the two intersections with the bar.
+    y, x = np.indices(knob.shape[:2])
+    ink = np.clip((186.0 - knob[..., 0]) / 184, 0, 1) * (knob[..., 3] / 255)
+    ink[(x < 5) | (x > 45)] = 0
+    for left, right, top, bottom in [(4, 25, 21, 31), (25, 46, 19, 29)]:
+        for row in range(top + 1, bottom):
+            t = (row - top) / (bottom - top)
+            ink[row, left:right] = (1-t)*ink[top, left:right] + t*ink[bottom, left:right]
+    ink[np.hypot(x-25, y-25.5) < 13] = 0
+    result = np.zeros_like(knob)
+    result[..., 3] = np.rint(np.clip((ink - .08) / .92, 0, 1)*255)
+    return result
+
+
+def pierrot_heart(still):
+    # Frame 359: nose, highlight and lower outline at (500, 794).
+    nose, highlight, ink = (133, 59, 74), (205, 100, 124), (26, 3, 6)
+    h, w = still.shape[:2]
+    scale = 8
+    path = (rounded_heart_path() - (28, 25.5))*1.06 + (w/2, h/2)
+    # Leave the same break over the glint as on the nose. Draw the rim
+    # last so its right end overlaps the tip of the tilted highlight.
+    gaps = np.flatnonzero((path[:, 0] > 41) & (path[:, 0] < 51.8) & (path[:, 1] < 14))
+    path = np.rint(path*scale).astype(np.int32)
+    rim = np.vstack([path[gaps[-1]+1:], path[:gaps[0]]])
+    mask = np.zeros((h*scale, w*scale), np.uint8)
+    cv2.fillPoly(mask, [path], 255)
+    cv2.polylines(mask, [path], True, 255, 36)
+    rgb = np.full((*mask.shape, 3), nose, np.uint8)
+    cv2.line(rgb, (41*scale, 17*scale), (54*scale, 12*scale), highlight, 66)
+    cv2.polylines(rgb, [rim], False, ink, 36)
+    image = Image.fromarray(np.dstack([rgb, mask]))
+    return np.asarray(image.resize((w*2, h*2), Image.Resampling.LANCZOS))
+
+
+def rounded_heart_path():
+    # Follow the original heart with tangent-continuous curves. The small
+    # arcs at the cleft and bottom keep both edges of the band rounded.
+    points = [(28, 11.2)]
+    t = np.linspace(0, 1, 64)[:, None]
+    for a, b, end in [
+        ((30.7, 11.2), (32.6, 5.7), (39.4, 5.7)),
+        ((46.2, 5.7), (50, 11.1), (50, 17.9)),
+        ((50, 26.4), (42, 34.5), (32.4, 42.5)),
+        ((30.6, 44), (29.5, 44.8), (28, 44.8)),
+    ]:
+        points.extend((1-t)**3 * points[-1] + 3*(1-t)**2*t*a + 3*(1-t)*t**2*b + t**3*end)
+    right = np.array(points)
+    return np.vstack([right, (56, 0) + right[::-1] * (-1, 1)])
+
+
+def strobe_heart(heart, frame):
+    """Strobe Last: take both holes, fabric and dark edging from the stocking."""
+    h, w = heart.shape[:2]
+    scale = 8
+    y, x = np.indices((h*scale, w*scale), dtype=np.float32)
+    # Place the large opening against the left rim, preserving the smaller
+    # opening above it. Keep the source's relative sizes and asymmetry.
+    # Stop within the plain fabric before the opposite stocking edge.
+    sx = np.minimum(560 + (x/scale - 5)/.37, 650)
+    cloth = cv2.remap(frame, sx, 790 + (y/scale - 28)/.37, cv2.INTER_LINEAR)
+    edge = tuple(map(int, frame[745, 600, :3]))  # upper rim of the small hole
+    center = np.array([28, 25.5])
+    path = center + (rounded_heart_path() - center)*1.07
+    path = np.rint(path*scale - .5).astype(np.int32)
+    mask = np.zeros(x.shape, np.uint8)
+    cv2.fillPoly(mask, [path], 255)
+    width = round(2.4*scale)
+    cv2.polylines(mask, [path], True, 255, width)
+    cv2.polylines(cloth, [path], True, edge, width)
+    image = Image.fromarray(np.dstack([cloth, mask]))
+    return np.asarray(image.resize((w*2, h*2), Image.Resampling.LANCZOS))
+
+
+def train_ring(heart, frame):
+    """1925: wrap the strap ring's metal and two ink rims around the original heart."""
+    # Sample the metal and ink inside the right-hand ring of frame 239.
+    y, x = np.indices((250, 260))
+    r = np.hypot(x - 131.5, y - 125.3)
+    crop = frame[600:850, 610:870, :3]
+    metal = np.median(crop[abs(r - 78) < 3], axis=0)
+    ink = np.median(crop[abs(r - 86) < 1], axis=0)
+    path = rounded_heart_path()
+    line = np.ones((heart.shape[0]*16, heart.shape[1]*16), np.uint8)
+    cv2.polylines(line, [np.rint(path*16 - .5).astype(np.int32)], True, 0, 1)
+    distance = cv2.distanceTransform(line, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) / 16
+    outer = distance <= 4
+    band = distance <= 2.1
+    rgb = np.where(band[..., None], metal, ink).astype(np.uint8)
+    image = Image.fromarray(np.dstack([rgb, outer.astype(np.uint8)*255]))
+    return np.asarray(image.resize((heart.shape[1]*2, heart.shape[0]*2), Image.Resampling.LANCZOS))
+
+
+def romeo_apple(frame):
+    """Cut the apple from frame 209 and continue its rim across the hairline."""
+    # Trace the outside of the original fruit, including the short tilted stem.
+    points = [(157, 78), (162, 78), (162, 93)]
+    t = np.linspace(0, 1, 48)[:, None]
+    for a, b, end in [
+        ((188, 84), (225, 106), (227, 141)),
+        ((228, 175), (214, 201), (190, 211)),
+        ((165, 222), (133, 216), (114, 204)),
+        ((97, 193), (80, 171), (82, 153)),
+        ((84, 119), (98, 87), (125, 88)),
+        ((139, 88), (150, 91), (157, 94)),
+    ]:
+        points.extend((1-t)**3 * points[-1] + 3*(1-t)**2*t*a + 3*(1-t)*t**2*b + t**3*end)
+    origin = np.array([76, 75])
+    mask = np.zeros((144*4, 158*4), np.uint8)
+    cv2.fillPoly(mask, [np.rint((points - origin)*4).astype(np.int32)], 255)
+    rgb = frame[685:829, 266:424, :3].copy()
+    # Only the lower arc is obscured. Match its width and colour to the visible rim.
+    edge = np.median(rgb[109:114, 20:22], axis=(0, 1))
+    inner = cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (43, 43)))
+    rim = cv2.resize(mask - inner, (158, 144), interpolation=cv2.INTER_AREA) / 255
+    y, x = np.indices(rim.shape)
+    mix = (rim * np.clip((y-121)/7, 0, 1) * np.clip((42-abs(x-79))/9, 0, 1))[..., None]
+    rgb = np.rint(rgb*(1-mix) + edge*mix).astype(np.uint8)
+    return np.dstack([rgb, cv2.resize(mask, (158, 144), interpolation=cv2.INTER_AREA)])
+
+
+def outlined_heart(img, colour):
+    result = img.copy()
+    outline = img[..., 3] > 128
+    hole = filled(outline) & ~outline
+    inside = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    alpha = img[inside, 3:4] / 255
+    result[inside, :3] = np.rint(img[inside, :3] * alpha + (1-alpha) * colour)
+    result[inside, 3] = 255
+    return result
 
 
 def signed_distance(shape):
@@ -499,26 +634,17 @@ def tool_icons(s, frame, hidden, stack, bgmap, y0):
             # already solid is tinted instead (info['liked'] = 'tint').
             alpha = still[..., 3] > 128
             solid = filled(alpha)
-            if s == 2:
+            if s == 1:
+                info['liked'] = 'vanish'
+            elif s == 2:
                 from love_war import THREAD
                 info['liked'] = 'fill'
                 on = still.copy()
                 on[..., :3] = THREAD
                 images['-on'] = on
             elif s == 11:
-                # からくりピエロ: extend the dark ink inward, preserving the white rim.
                 info['liked'] = 'fill'
-                dark = (still[..., 1] < 95) & (still[..., 3] > 128)
-                ink = np.median(still[(still[..., 1] < 32) & (still[..., 3] > 240), :3], axis=0)
-                on = still.copy()
-                on[filled(dark)] = (*ink, 255)
-                # Keep the nose glint's tilt, but use the unliked heart's cream centre.
-                cream = np.median(still[22:31, 25:37, :3], axis=(0, 1))
-                glint = np.zeros((still.shape[0]*8, still.shape[1]*8), np.uint8)
-                cv2.line(glint, (38*8, 17*8), (46*8, 15*8), 255, 43, cv2.LINE_AA)
-                mix = cv2.resize(glint, still.shape[1::-1], interpolation=cv2.INTER_AREA)[..., None] / 255
-                on[..., :3] = np.rint(on[..., :3]*(1-mix) + cream*mix)
-                images['-on'] = on
+                images['-on'] = pierrot_heart(still)
             elif s == 13:
                 # Tell Your World: one white silhouette, not a separate inset fill.
                 # Smooth only the outer contour at 4×; the centre stays opaque.
@@ -763,6 +889,23 @@ def tool_icons(s, frame, hidden, stack, bgmap, y0):
                         hole = filled(a_) & ~a_
                         part[hole, :3] = colour
                         part[hole, 3] = 255
+                    if s == 6:
+                        with Image.open(work / '209.png') as source:
+                            on = romeo_apple(np.asarray(source))
+                    if s == 7:
+                        with Image.open(work / '239.png') as source:
+                            on = train_ring(img, np.asarray(source))
+                    if s == 10:
+                        with Image.open(work / '329.png') as source:
+                            on = strobe_heart(img, np.asarray(source))
+                    if s in (16, 33):
+                        # Behind the original stroke: falling petal or orange outfit.
+                        on = outlined_heart(img, (252, 245, 232) if s == 16 else (218, 72, 7))
+                    if s == 0:
+                        # Solid hair colour sampled from scene 00's resting frame.
+                        on[..., :3] = (101, 203, 219)
+                        inside = cv2.erode(on[..., 3], np.ones((5, 5), np.uint8)) > 128
+                        on[inside, 3] = 255
                     images[key + '-on'] = on
             else:
                 info['liked'] = 'tint'
@@ -939,6 +1082,9 @@ def build(s, scene):
         for x in range(first):
             rest[:, x] = rest[:, x + dash * -(-(first - x) // dash)]
     if s in SAME_LINE:
+        # Close the single transparent column at the join of the two samples.
+        if s == 30 and rest[:, 126, 3].max() < 128:
+            rest[:, 126] = rest[:, 125]
         done = rest.copy()
     if s == 14:
         # ODDS&ENDS: the tip of a hair lock (and its shadow) touches the line near the
@@ -977,6 +1123,8 @@ def build(s, scene):
         disc = np.clip(r + .5 - dist, 0, 1)
         knob[..., :3] = hex_rgb(scene['ink'])
         knob[..., 3] = (disc * 255).round().astype(np.uint8)
+    if s == 30:
+        knob = hollow_pencil_knob(knob)
     save(knob, f'{s:02}-knob.webp')
     info['knob'].update({'left': kx0 - COVER_X, 'top': ky0 - COVER_Y, 'w': knob.shape[1], 'h': knob.shape[0]})
 

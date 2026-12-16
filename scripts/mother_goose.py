@@ -70,6 +70,8 @@ def main():
     Image.fromarray(recolour(atlas, cell_w / entry['box'][2])).save(SCENES / f'{ID}-liked.webp', quality=92, method=6, alpha_quality=95)
     thumb = np.array(Image.open(SCENES / f'{ID}-thumb.webp').convert('RGB'))
     Image.fromarray(recolour(thumb, 192 / 728)).save(SCENES / f'{ID}-liked-thumb.webp', quality=90)
+    from make_posters import make
+    make(entry)                                  # 31-liked-first / -last loading posters
     print('wrote', SCENES / f'{ID}-liked.webp')
 
 

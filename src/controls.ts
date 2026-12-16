@@ -110,7 +110,7 @@ export function registerControls(id: number, urls: Record<string, string>) { use
 // Scenes whose heart is drawn liked in the original video (checked frame by frame against
 // the 'liked' effects). While the MV plays, the heart shows the video's state; the
 // listener's own likes are unchanged.
-export const MV_LIKED = new Set([4, 5, 8, 15, 19, 21, 30, 32, 34, 35, 36, 38])
+export const MV_LIKED = new Set([4, 5, 8, 12, 15, 19, 21, 30, 32, 34, 35, 36, 38])
 
 export function controlFile(id: number, name: string) {
   const user = userControlUrls.get(id)

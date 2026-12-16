@@ -23,7 +23,9 @@ const aim = ref(-1)            // line under the centre guide while the user scr
 let scrubbing = false, idleTimer = 0, guard = 0
 
 function center(smooth = true) {
-  const list = box.value, item = list?.querySelectorAll<HTMLElement>('li.line')[Math.max(0, props.index)]
+  // Before the first line the song name (credits) is centred and highlighted.
+  const list = box.value, item = props.index < 0 && list?.querySelector<HTMLElement>('li.credits')
+    || list?.querySelectorAll<HTMLElement>('li.line')[Math.max(0, props.index)]
   if (!list || !item) return
   guard = Date.now() + (smooth ? 700 : 80) // scroll events from this are not the user's
   list.scrollTo({ top: item.offsetTop + item.offsetHeight / 2 - list.clientHeight / 2, behavior: smooth ? 'smooth' : 'instant' })
@@ -83,7 +85,7 @@ onUnmounted(() => { clearTimeout(idleTimer); resize?.disconnect() })
   <div class="lyrics-wrap" :class="{ scrubbing: aim >= 0 }">
     <div ref="box" class="lyrics-list" tabindex="-1" @wheel.passive="userInput" @touchmove.passive="userInput" @keydown="onKey" @scroll.passive="onScroll">
       <ol v-if="lines.length">
-        <li v-if="head" class="credits">
+        <li v-if="head" class="credits" :class="{ current: index < 0 }">
           <b>{{ head.title }}</b><span v-if="head.zh">{{ head.zh }}</span>
           <small v-for="[label, value] in head.rows" :key="label">{{ label }}：{{ value }}</small>
         </li>

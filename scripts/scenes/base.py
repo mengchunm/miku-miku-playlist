@@ -69,42 +69,53 @@ def _over(top, bottom):
     return np.dstack([color, a * 255]).round().astype(np.uint8)
 
 
-# Scene 1: the rainbow keys cast a soft glow onto the page. A hard matte cuts
-# that glow into a ragged band (with bits of the baked-in icons), so below
-# _GLOW_TOP the matte fades with the distance from the page colour instead.
-_GLOW_TOP = 1160
+# Frame-by-frame centres of the source heart. All three baked controls move
+# together, independently of the hand and the illuminated keys above them.
+_HEART_X = [566,552,547,544,542,540,540,539,538,538,538,538,537,537,537,
+            537,537,537,537,537,537,536,536,535,534,532,530,526,520,509]
 
 
-def _glow(pixels, hard, ink, x, y, s):
-    """Scene 1 key glow below the lowest outline: (colour, alpha, where to use them).
+def _glow(pixels, x, y, t):
+    """Keep the original coloured light and cyan keys, removing the source UI.
 
-    Above the lowest key or character outline of each column the hard matte
-    is kept. Below it there is only the soft glow and the baked-in icons; the
-    icons are painted out and the alpha follows the distance from the page
-    colour, so the glow fades out instead of ending in a ragged edge.
+    The tips of the keys are close to the paper colour. Unmix the paper
+    continuously instead of cutting a different lower edge in each column.
     """
-    bg = np.array(list(bytes.fromhex(META[s][1][1:])), np.float32)
+    centre = _HEART_X[t]
     r, g, b = pixels.astype(np.int16).transpose(2, 0, 1)
-    diff = np.abs(pixels.astype(np.float32) - bg).max(axis=2)
-    zone = (x < 259) | (abs(x - 540) < 60) | ((x > 820) & (x < 935))
-    # Icon strokes are the dark teal page ink, alone or seen through the glow.
-    # Key outlines are saturated (the cyan key's outline is bright blue, b > 200).
-    icon = zone & (y > 1205) & (r < 120) & (g < 215) & (b < 200) & (b - g > -30)
-    # Icon-coloured strokes count only where _ink kept them (it leaves out the
-    # icons on the plain page, but keeps the hair outline crossing the + icon).
-    strong = (diff > 78) & (hard > 0) & (y >= _GLOW_TOP) & (~icon | ink)
-    rows = np.arange(pixels.shape[0])
-    lowest = np.where(strong.any(axis=0), (strong * rows[:, None]).max(axis=0), 0)
-    below = (rows[:, None] > lowest[None, :] + 1) & (y >= _GLOW_TOP)
-    paint = cv2.dilate((icon & below).astype(np.uint8), np.ones((5, 5), np.uint8))
-    clean = cv2.inpaint(np.ascontiguousarray(pixels), paint, 5, cv2.INPAINT_TELEA)
-    clean = cv2.morphologyEx(clean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
-    clean = cv2.GaussianBlur(clean, (5, 5), 1.5)
-    soft = np.clip((np.abs(clean.astype(np.float32) - bg).max(axis=2) - 10) / 50, 0, 1)
-    # Un-mix the page colour so the glow keeps its hue when semi-transparent.
-    a = np.maximum(soft, 1e-3)[:, :, None]
-    color = np.clip(bg + (clean.astype(np.float32) - bg) / a, 0, 255).astype(np.uint8)
-    return color, (soft * 255).round().astype(np.uint8), below
+    left = (abs(x - centre + 339) < 31) & (y >= 1233) & (y < 1283)
+    plus = (abs(x - centre - 342) < 30) & (y >= 1228) & (y < 1287)
+    plus &= (abs(x - centre - 342) <= 5) | (abs(y - 1257) <= 5)
+    heart = (abs(x - centre) < 29) & (y >= 1232) & (y < 1284)
+    # The dark sleeve crosses the left lobe before the fourth key appears.
+    if 2 <= t <= 7:
+        heart &= (y + x > [0, 0, 1762, 1795, 1813, 1811, 1778, 1735][t])
+    if t >= 18:
+        heart &= False
+    icon = (left | plus | heart) & (g < 222) & (r < 148) & (b < 209) & (g < b + 41)
+    mask = cv2.dilate(icon.astype(np.uint8), np.ones((5, 5), np.uint8))
+    clean = cv2.inpaint(np.ascontiguousarray(pixels), mask, 5, cv2.INPAINT_TELEA)
+    if t >= 7:
+        # Keep the red rim from bleeding into the removed music-note stem.
+        cx = centre - 332 - x[0, 0]
+        for j in range(1236 - y[0, 0], 1282 - y[0, 0]):
+            line = clean[j]
+            if line[cx+14, 1] > 138:
+                line[cx-11:cx+12] = np.linspace(line[cx-12], line[cx+12], 23)
+    if t >= 18:
+        # Only the lower point of the heart protrudes from below the green key.
+        # Continue the adjacent glow through it, without blurring the rim above.
+        start = [1252, 1266, 1279, 1279, 1279, 1279, 1274, 1266, 1263, 1263, 1263, 1263][t-18]
+        d = (28 if t < 20 else 21)
+        cx = centre - x[0, 0]
+        rows = clean[start-y[0, 0]:1284-y[0, 0]]
+        rows[:, cx-d:cx+d] = np.linspace(rows[:, cx-d-1], rows[:, cx+d], 2*d, axis=1)
+    bg = np.array([84, 243, 234], np.float32)
+    delta = clean.astype(np.float32) - bg
+    diff = np.abs(delta).max(axis=2)
+    alpha = np.clip((diff - 4) / 42, 0, 1)
+    colour = np.clip(bg + delta / np.maximum(alpha[..., None], .01), 0, 255)
+    return np.dstack((colour, alpha * 255)).round().astype(np.uint8)
 
 
 def cut(rgb, s, t):
@@ -125,9 +136,8 @@ def cut(rgb, s, t):
     rgba = np.zeros((*rgb.shape[:2], 4), np.uint8)
     rgba[y0:y1, x0:x1] = np.dstack([pixels, alpha])
     if s == 1:
-        color, soft, below = _glow(pixels, mask, ink, x, y, s)
-        region = rgba[y0:y1, x0:x1]
-        region[below] = np.dstack([color, soft])[below]
+        start = 1160 - y0
+        rgba[1160:y1, x0:x1] = _glow(pixels[start:], x, y[start:], t)
     if s == 28:
         rgba[460:1200, 540:920] = _over(rgba[460:1200, 540:920], _backdrop(rgb))
     return rgba

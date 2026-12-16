@@ -47,6 +47,16 @@ def clean_lines(scene, lines):
                 line['tr'] = tr
             else:
                 del line['tr']
+        # 神のまにまに: one community translation spans two Japanese cues.
+        # Show both clauses from the first timestamp, once, in all lyric modes.
+        if (scene == 16 and text == '教えてるんだよ' and line.get('tr') and out
+                and out[-1]['text'] == '素敵な人だって' and not out[-1].get('tr')):
+            first = out[-1]
+            first['text'] += ' ' + text
+            first['tr'] = line['tr']
+            if first.get('ro') and line.get('ro'):
+                first['ro'] += ' ' + line['ro']
+            continue
         out.append(line)
     if scene == 21:
         first = {}

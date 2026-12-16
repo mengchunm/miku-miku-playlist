@@ -1,7 +1,12 @@
-* { box-sizing: border-box }
+/* No grey tap box on touch screens (the card, the range input and links have listeners too); keyboard focus keeps :focus-visible. */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+img, canvas { -webkit-touch-callout: none }
+input:focus:not(:focus-visible) { outline: none }
 body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, 'PingFang SC', sans-serif }
 /* --left / --right: room taken by the desktop playlist sidebar and lyrics column; the player centers in between. */
-main { --edge: clamp(22px,3.3vw,64px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(220px,22vw,340px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: background .24s, color .24s; user-select: none }
+main { --edge: clamp(22px,3.3vw,64px); --side-w: clamp(280px,23vw,360px); --lyrics-w: clamp(240px,25.5vw,410px); --left: 0px; --right: 0px; --size: min(var(--card,44dvh), 74vw, 650px, calc((100vw - var(--left) - var(--right)) * .66)); --soft: color-mix(in srgb,var(--ink) 7%,transparent); height: 100dvh; min-height: 350px; overflow: hidden; position: relative; color: var(--ink); background: var(--paper); transition: background .24s, color .24s; user-select: none }
+/* Both directions follow the one-second card replay. */
+main.petal-replay { transition: color .24s }
 main[data-scene="34"] { transition: background 40ms linear, color .18s }
 main.roomy.side-open { --left: calc(var(--edge) + var(--side-w)) }
 /* Narrow desktop windows: the open sidebar floats over the player. */
@@ -73,18 +78,25 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .lyrics-list button:active { transform: scale(.98) }
 .lyrics-list button[aria-current=true] { opacity: 1 }
 .lyrics-list small { font-size: .74em; font-weight: 500; opacity: .78; letter-spacing: 0 }
-.lyrics-list .credits { display: grid; gap: 2px; padding: 0 10px 18px; opacity: .55; line-height: 1.35 }
-.lyrics-list .credits b { font-size: clamp(16px,1.35vw,21px) }
-.lyrics-list .credits span { font-size: 14px; font-weight: 600 }
-.lyrics-list .credits small { font-size: 12.5px }
+/* Desktop column: a smaller original line and a larger, darker translation. */
+.lyrics-panel .lyrics-list button { font-size: clamp(15px,1.2vw,19px) }
+.lyrics-panel .lyrics-list small { font-size: .88em; font-weight: 550; opacity: .85 }
+.lyrics-list .credits { display: grid; gap: 3px; padding: 0 10px 22px; opacity: .55; line-height: 1.3; transition: opacity .3s }
+.lyrics-list .credits.current { opacity: 1 }
+.lyrics-list .credits b { font-size: clamp(21px,1.8vw,30px); letter-spacing: -.3px }
+.lyrics-list .credits span { font-size: clamp(15px,1.2vw,19px); font-weight: 600 }
+.lyrics-list .credits small { font-size: 13.5px; opacity: .8 }
 .lyrics-sheet .lyrics-list .credits { justify-items: center; text-align: center }
 .lyrics-list .empty { position: absolute; top: 50%; width: 100%; margin: 0; transform: translateY(-50%); text-align: center; font-size: 14px; opacity: .3 }
 
 .player { position: absolute; width: var(--size); aspect-ratio: 1/1.56; top: 52%; left: calc(var(--left) + (100% - var(--left) - var(--right)) / 2); transform: translate(-50%,-50%); container-type: inline-size; transition: width .3s, left .3s, top .25s }
 .player canvas { position: absolute; height: auto; top: -34.52%; left: 50%; transform: translateX(-50%); pointer-events: none; z-index: 2; visibility: hidden }
 .player canvas.visible { visibility: visible }
+/* Horizontal drags on the card belong to the swipe; vertical ones still scroll. */
+.player { touch-action: pan-y pinch-zoom }
 .art { position: absolute; width: 100%; aspect-ratio: 1; top: 6.5%; left: 0 }
 .poster { width: 100%; height: 100%; object-fit: contain }
+.cell-poster { position: absolute; z-index: 2; pointer-events: none }
 .row { position: absolute; justify-content: space-between; width: 100%; transform: translateY(-50%) }
 .row button { width: max(39px,10cqw); aspect-ratio: 1 }
 .row svg { width: clamp(21px,7.25cqw,43px); height: auto; stroke-width: 1.9; transform: scale(var(--buttons)) }
@@ -274,10 +286,12 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .progress.skinned.hide-end .times span:last-child { visibility: hidden }
 .transport { top: 95.7%; width: 58%; left: 21% }
 /* Phone: one lyric line below the controls; tapping it opens .lyrics-sheet. */
-.lyric { position: absolute; top: 102.5%; left: 50%; width: 124%; min-height: 3.2em; transform: translateX(-50%); z-index: 3; display: block; border-radius: 14px; padding: 2px 8px; text-align: center; color: var(--ink); text-shadow: 0 0 6px var(--paper), 0 0 2px var(--paper) }
+.lyric { position: absolute; top: max(102.5%, calc(100% + var(--below, 0px) * .45 - 1.9em)); left: 50%; width: 124%; min-height: 3.2em; transform: translateX(-50%); z-index: 3; display: block; border-radius: 14px; padding: 2px 8px; text-align: center; color: var(--ink); text-shadow: 0 0 6px var(--paper), 0 0 2px var(--paper) }
 .lyric:active { transform: translateX(-50%) scale(.98) }
 .lyric p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(14px,4.1cqw,22px); font-weight: 650; letter-spacing: -.2px; line-height: 1.35 }
-.lyric .tr { font-size: clamp(11px,3.1cqw,16px); font-weight: 450; opacity: .66; margin-top: 2px }
+.lyric .tr { font-size: clamp(13px,3.8cqw,20px); font-weight: 550; opacity: .82; margin-top: 2px }
+.lyric .title p { font-size: clamp(16px,4.9cqw,26px); font-weight: 750 }
+.lyric .title .zh { font-size: clamp(14px,4.2cqw,22px); font-weight: 600; opacity: .82; margin-top: 2px }
 .lyric-enter-active,.lyric-leave-active { transition: opacity .18s, transform .18s }
 .lyric-enter-from { opacity: 0; transform: translateY(5px) }
 .lyric-leave-to { opacity: 0; transform: translateY(-5px) }
@@ -291,6 +305,9 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .lyrics-head svg { width: 22px }
 .lyrics-sheet .lyrics-wrap { flex: 1; min-height: 0; height: auto }
 .lyrics-sheet .lyrics-list button { justify-items: center; text-align: center; font-size: 21px; padding: 10px 6px }
+.lyrics-sheet .lyrics-list .credits b { font-size: 28px }
+.lyrics-sheet .lyrics-list .credits span { font-size: 18px }
+.lyrics-sheet .lyrics-list .credits small { font-size: 14px }
 .rise-enter-active,.rise-leave-active { transition: opacity .25s, transform .25s }
 .rise-enter-from,.rise-leave-to { opacity: 0; transform: translateY(28px) }
 .transport svg { fill: currentColor; width: clamp(24px,7.4cqw,43px) }
@@ -299,9 +316,10 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 /* 专注歌词: the lyrics column becomes the main area, the card moves aside and shrinks. */
 main.focus { --lyrics-w: clamp(320px, calc(100vw - var(--left) - 2 * var(--edge) - min(36dvh, 30vw) - 80px), 900px) }
 main.focus .player { --size: min(36dvh, 30vw, calc((100vw - var(--left) - var(--right)) * .8)) }
-main.focus .lyrics-list button { font-size: clamp(22px, 2.3vw, 38px); padding: 10px 14px }
-main.focus .lyrics-list small { font-size: .68em }
-main.focus .lyrics-list .credits b { font-size: clamp(22px, 2.3vw, 38px) }
+main.focus .lyrics-list button { font-size: clamp(20px, 2.1vw, 34px); padding: 10px 14px }
+main.focus .lyrics-list small { font-size: .82em }
+main.focus .lyrics-list .credits b { font-size: clamp(28px, 3vw, 48px) }
+main.focus .lyrics-list .credits span { font-size: clamp(18px, 1.7vw, 28px) }
 main.focus .lyrics-panel { transition: width .3s }
 main.focus .focus-toggle svg { rotate: 180deg }
 .focus-toggle svg { transition: rotate .25s }
@@ -334,11 +352,14 @@ main:not(.wide) header { top: max(18px,env(safe-area-inset-top)) }
 main:not(.wide) nav { gap: 0 }
 main:not(.wide) nav svg { width: 19px }
 main:not(.wide) .player { top: 48% }
+/* Free height under the card (it is centred at 48%): the phone lyric line sits in it. */
+main:not(.wide) { --below: calc(52dvh - var(--size) * .78) }
 main:not(.wide) .sheet { top: 68px; right: var(--edge); max-width: 90vw }
 @media(max-height:540px) and (orientation:landscape) {
   main:not(.wide) { --size: 49dvh }
   main:not(.wide) header { top: 10px }
   main:not(.wide) .player { top: 53% }
+  main:not(.wide) { --below: 0px }
 }
 main:not(.wide) .playlist { left: 0; top: 0; bottom: 0; z-index: 9; width: min(84vw,340px); border-radius: 0 22px 22px 0; padding-top: env(safe-area-inset-top); background: color-mix(in srgb,var(--ink) 4%,var(--paper)); box-shadow: 8px 0 40px #00000024 }
 main:not(.wide) .playlist-head { padding-top: 22px }

@@ -132,7 +132,7 @@
     "y": 766.0,
     "w": 56.0,
     "h": 51.0,
-    "liked": "fill"
+    "liked": "vanish"
    },
    "plus": {
     "x": 674.0,
@@ -169,7 +169,6 @@
   },
   "files": [
    "01-done.webp",
-   "01-heart-on.webp",
    "01-heart.webp",
    "01-knob.webp",
    "01-list.webp",

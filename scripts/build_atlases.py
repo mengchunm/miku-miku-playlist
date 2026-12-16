@@ -42,6 +42,39 @@ ALPHA_QUALITY = 60
 COVER = (176, 466, 904, 1194)
 
 
+def petal_intro(folder):
+    """神のまにまに like replay: let petals move behind the settled hair and sleeve.
+
+    The first eight source frames have different entry pans on each layer.
+    Frame 8 is the first aligned pose. Copy only the two moving petals into
+    its transparent space, keeping the normal switch atlas untouched.
+    """
+    with Image.open(folder / '16.webp') as sheet:
+        w, h = sheet.width // COLS, sheet.height // ROWS
+        def cell(n):
+            x, y = n % COLS * w, n // COLS * h
+            return sheet.crop((x, y, x+w, y+h)).convert('RGBA')
+        def xy(x, y):
+            return round(x*w/493), round(y*h/456)
+        replay = Image.new('RGBA', (4*w, 2*h))
+        # Atlas coordinates. At the hairline use the nearest unobstructed
+        # sample of that petal. The on-screen pose provides the occlusion.
+        for n, shift in enumerate((16, 8, 5, 3, 2, 1, 1, 0)):
+            frame = Image.new('RGBA', (w, h))
+            if n < 3:
+                left = 166 if n == 0 else 171
+                patch = cell(min(n, 1)).crop((*xy(left,160), *xy(left+22,193)))
+                frame.paste(patch, xy((166,171,182)[n]-shift, 160))
+            if n:
+                left = (0, 51, 63, 73, 87, 101, 116, 131)[n]
+                src = max(n, 3)
+                x = max(left, 73)
+                patch = cell(src).crop((*xy(x,304), *xy(x+26,344)))
+                frame.paste(patch, xy(left-shift, 304 + (0, 17, 6, 0, 0, 0, 0, 0)[n]))
+            replay.paste(frame, (n % 4*w, n // 4*h))
+        replay.save(folder / '16-petals.webp', lossless=True, method=6)
+
+
 def source():
     return next(root.glob('*yOs73nkU_mM*.mkv'))
 
@@ -106,6 +139,9 @@ def build(s):
     cover.resize((192, 192), Image.Resampling.LANCZOS).save(out / f'{s:02}-thumb.webp', quality=90)
     print(f'{s:02} {title} box={x0},{y0},{w}x{h} scale={scale:.3f} q={quality} {len(data) / 1e6:.2f} MB', flush=True)
     extra = {}
+    if s == 1:
+        from melt import build as build_swipe
+        build_swipe(load, out)
     if s == 2:
         from love_war import liked_frame
         # Same cells and timing as the original, so a like never restarts motion.
@@ -115,6 +151,11 @@ def build(s):
         (out / '02-liked.webp').write_bytes(encode(sheet, quality))
         liked_frame(cover, COVER[:2]).resize((192, 192), Image.Resampling.LANCZOS).save(out / '02-liked-thumb.webp', quality=90)
         extra['likedAtlas'] = True
+    if s == 12:
+        from senbonzakura import build as build_sleeve
+        extra['sleeve'] = build_sleeve(out, COLS, ROWS)
+    if s == 16:
+        petal_intro(out)
     if s == 31:
         # アンノウン・マザーグース: liked, the grey heart she holds turns rose and peach.
         from mother_goose import recolour
@@ -122,6 +163,9 @@ def build(s):
         (out / '31-liked.webp').write_bytes(encode(liked, 92))
         Image.fromarray(recolour(np.array(cover.resize((192, 192), Image.Resampling.LANCZOS)), 192 / 728)).save(out / '31-liked-thumb.webp', quality=90)
         extra['likedAtlas'] = True
+    if s in (3, 17):
+        from background_effects import build_effects
+        build_effects(s, load, out)
     if s == 21:
         from hibikase import build_layers
         build_layers(load, out)
@@ -157,6 +201,11 @@ def main(args):
     manifest = [entries[s] for s in sorted(entries)]
     lines = ',\n'.join(' ' + json.dumps(entry, ensure_ascii=False) for entry in manifest)
     manifest_path.write_text(f'[\n{lines}\n]\n')
+    # Loading posters: cells of the atlases just written, at their hold frames.
+    from make_posters import make
+    for entry in manifest:
+        if entry['id'] in scenes:
+            make(entry)
     total = sum((out / f'{s:02}.webp').stat().st_size for s in entries)
     print(f'{len(manifest)} scenes in manifest, atlases total {total / 1e6:.2f} MB')
 

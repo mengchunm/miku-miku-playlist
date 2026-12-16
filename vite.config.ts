@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { marked } from 'marked'
@@ -53,7 +53,7 @@ function mvSkins(): Plugin {
     load(source) {
       if (source !== '\0' + id) return
       const manifest = 'public/controls/manifest.json'
-      this.addWatchFile(manifest)
+      this.addWatchFile(resolve(manifest))
       const scenes: Record<string, { files: string[] }> = JSON.parse(readFileSync(manifest, 'utf8'))
       const urls: Record<string, string> = {}
       const ids = Object.keys(scenes).map(Number).sort((a, b) => a - b)
@@ -63,7 +63,7 @@ function mvSkins(): Plugin {
         if (batch.includes(27)) files.add('27-heart-kokoro.svg')
         const data = Buffer.concat([...files].flatMap(name => {
           const path = join('public/controls', name)
-          this.addWatchFile(path)
+          this.addWatchFile(resolve(path))
           const bytes = readFileSync(path), label = Buffer.from(name), size = Buffer.alloc(4)
           size.writeUInt32BE(bytes.length)
           return [Buffer.from([label.length]), label, size, bytes]
@@ -87,7 +87,7 @@ function submitGuide(): Plugin {
     resolveId(source) { return source === id ? '\0' + id : undefined },
     load(source) {
       if (source !== '\0' + id) return
-      this.addWatchFile(file)
+      this.addWatchFile(resolve(file))
       // Links to other docs are repository files, not pages of the site.
       const md = readFileSync(file, 'utf8').replace(/\[([^\]]+)\]\((?!https?:|submit\/)[^)]+\.md\)/g, '$1')
       return `export default ${JSON.stringify(marked.parse(md, { async: false }))}`

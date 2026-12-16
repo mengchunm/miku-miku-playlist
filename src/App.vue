@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
-import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
+import { cardPan } from './cardPan'
+import { createStage, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
+import BackgroundEffects from './BackgroundEffects.vue'
+import MeltLights from './MeltLights.vue'
+import BlossomHeart from './BlossomHeart.vue'
 import { bufferedAhead, keepWarm, preloadImages, setBusy, warmAudio, whenIdle } from './preload'
 import { hasPack, hasSkin, warmSkins } from './mvSkins'
 import { asset } from './assets'
@@ -297,7 +301,7 @@ const progressStyle = computed(() => {
   const k = g.knob
   return { ...style, top: at(g.bar), '--u': `calc(${layout.progress}cqw / 728)`,
     '--strip-top': g.strip.y - g.bar, '--strip-h': g.strip.h,
-    '--buffer': (g.buffer ?? 0) + k.r, '--knob-x': k.x - k.left, '--knob-y': k.top - g.bar, '--knob-w': k.w, '--knob-h': k.h,
+    '--buffer': (g.buffer ?? 0) + k.r, '--knob-x': k.x - k.left, '--knob-y': k.top - g.bar - (scene.value?.id === 30 ? 4.5 : 0), '--knob-w': k.w, '--knob-h': k.h,
     '--time': timeStyle.value.color ?? scene.value?.ink ?? 'currentColor',
     '--time-end': timeStyle.value.end ?? timeStyle.value.color ?? scene.value?.ink ?? 'currentColor' }
 })
@@ -310,6 +314,16 @@ function buttonStyle(box: Box) {
 // the artwork hides in the video use scene 0's place and the plain icon.
 function tool(name: ToolName) { return geometry.value?.tools?.[name] }
 function toolStyle(name: ToolName) {
+  const s = scene.value
+  if (name === 'heart' && s?.sleeve) {
+    // Follow the flower through the intro and respect custom character sizing.
+    const n = loaded.value ? frame.value : frame.value === holdFrame(s) ? holdFrame(s) : 0
+    const [u, v] = s.sleeve[n]
+    const { x, y, w, h } = stageGeometry(s, artLayout.value)
+    const size = Math.max(100, w * .19)
+    return { left: cq(x + (728 - stageWidth) / 2 + w*u - size/2),
+      top: `calc(-34.52% + ${cq(y + h*v - size/2)})`, width: cq(size), height: cq(size) }
+  }
   const box = tool(name) ?? controlSet.value[0]?.tools?.[name]
   return box ? buttonStyle(box) : {}
 }
@@ -368,6 +382,16 @@ const frame = computed(() => {
   return locked.value && !playing.value ? scene.value?.still ?? 0 : Math.floor(time.value * 30) % 30
 })
 
+// ?stabilize=0 previews the original framing without changing stored layout.
+const stabilize = new URLSearchParams(location.search).get('stabilize') !== '0'
+const artLayout = computed(() => {
+  const s = scene.value
+  if (!stabilize || mode.value !== 'songs' || !s || s.urls || offsets.value) return layout
+  // Petal replays already hold cell 8. Loop cells have their own framing.
+  const dx = looping.value || petalOpening.value ? 0 : cardPan(s.id, frame.value)
+  return dx ? { ...layout, x: layout.x + dx * layout.character / 100 } : layout
+})
+
 let renderer: Stage | undefined
 let raf = 0, disposed = false
 function render(force = false) {
@@ -380,16 +404,17 @@ function render(force = false) {
   }
   // Fall back to the original atlas if the loop is still loading.
   const shift = mode.value === 'songs' ? offsets.value?.[frame.value] : 0
-  const position = shift ? { ...layout, x: layout.x + shift * layout.character / 100 } : layout
+  const position = shift ? { ...layout, x: layout.x + shift * layout.character / 100 } : artLayout.value
   const current = activeArt.value ?? scene.value
   // Keep the current frame visible during a live toggle if the other atlas is loading.
-  loaded.value = renderer.draw(current, frame.value, position, force)
-    || (loaded.value && !!current.likedAtlas)
+  const cell = petalOpening.value ? 8 : frame.value
+  loaded.value = renderer.draw(current, cell, position, force)
+    || (loaded.value && (!!current.sleeve || !!current.likedAtlas) && !roseCard.value)
 }
 
 // Songs mode: every song switch plays the scene's 30 frames once at 30 fps on
 // the wall clock, then holds unless the scene loops. Frame 0 starts when the
-// atlas is on screen; until then the thumbnail is shown. Pausing, seeking and
+// atlas is on screen; until then the loading poster is shown. Pausing, seeking and
 // layout changes only redraw the current frame.
 let intro: 'waiting' | 'running' | 'done' = 'done'
 let introStart = 0, introRaf = 0, introFrom = 0
@@ -397,7 +422,30 @@ let introStart = 0, introRaf = 0, introFrom = 0
 let introOnPlay = false
 function rest() { return scene.value ? holdFrame(scene.value) : 29 }
 // Plays the scene's frames from `from` (default: the whole switch animation) to the hold frame.
-function replay(from = 0) {
+// 神のまにまに uses a separate opening for the one-second like replay.
+const petalReplay = ref(false)
+const petalProgress = ref(0)
+const petalFrom = ref(0)
+const petalPhase = computed(() => {
+  const target = Number(heartLiked.value)
+  return petalReplay.value ? petalFrom.value + (target - petalFrom.value) * petalProgress.value : target
+})
+// The entry pan is only for switching songs. Replay the first eight petal
+// frames behind the aligned pose, then continue with the original atlas.
+const petalOpening = computed(() => petalReplay.value && mode.value === 'songs' && scene.value?.id === 16 && frame.value < 8)
+const petalStyle = computed(() => {
+  if (!petalOpening.value || !scene.value || !loaded.value) return
+  const { x, y, w, h } = stageGeometry(scene.value, artLayout.value)
+  const n = frame.value
+  return {
+    left: cq(x + (728 - stageWidth) / 2), top: `calc(-34.52% + ${cq(y)})`, width: cq(w), height: cq(h),
+    backgroundImage: `url(${sceneFile(scene.value, '-petals')})`, backgroundSize: '400% 200%',
+    backgroundPosition: `${n % 4 * 100 / 3}% ${Math.floor(n / 4) * 100}%`,
+  }
+})
+function replay(from = 0, petals = false) {
+  petalReplay.value = petals
+  if (petals) petalProgress.value = 0
   cancelAnimationFrame(introRaf)
   swaying.value = false
   looping.value = false
@@ -415,7 +463,9 @@ function animate(now: number) {
     intro = 'running'
     introStart = now - introFrom * 1000 / 30
   }
-  const n = Math.floor((now - introStart) * 30 / 1000)
+  const elapsed = (now - introStart) / 1000
+  if (petalReplay.value) petalProgress.value = Math.min(1, elapsed)
+  const n = Math.floor(elapsed * 30)
   const loop = loopScene.value
   if (n < 30 || loop) {
     looping.value = n >= 30
@@ -424,10 +474,12 @@ function animate(now: number) {
   } else {
     songFrame.value = rest()
     intro = 'done'
+    petalReplay.value = false
     swaying.value = false
   }
 }
 function showScene(i: number, animated: boolean) {
+  petalReplay.value = false
   looping.value = false
   songScene.value = i
   introOnPlay = !animated
@@ -472,17 +524,28 @@ function prefetch() {
   const list = scenes.value
   if (renderer && soundFirst) return
   // Before the stage exists (PixiJS still loading), the first atlas already downloads.
-  if (!renderer && scene.value) return preloadImages([sceneFile(activeArt.value ?? scene.value)], true)
+  if (!renderer && scene.value) {
+    const art = activeArt.value ?? scene.value
+    const urls = [sceneFile(art)]
+    if (art.atlasSuffix === '-sleeve') urls.push(sceneFile(art, ''))
+    return preloadImages(urls, true)
+  }
   if (!renderer || !list.length) return
   // MV mode changes scene every second: keep more of the next seconds loaded. Songs
   // mode: the scenes of the next and previous songs in play order.
   const ahead = mode.value === 'mv'
     ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
     : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  const upcoming = ahead.map(next => next.likedAtlas && mode.value === 'songs' && songOf(next.id)?.liked ? likedArt(next) : next)
+  const upcoming = ahead.map(next => {
+    if (mode.value !== 'songs') return next
+    const liked = songOf(next.id)?.liked
+    if (next.sleeve && !liked) return plainSleeve(next)
+    return next.likedAtlas && liked ? likedArt(next) : next
+  })
   if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
+  if (current.sleeve) upcoming.unshift(current.atlasSuffix ? scene.value! : plainSleeve(current))
   if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? scene.value! : likedArt(current))
   renderer.want(current, upcoming)
 }
@@ -498,6 +561,8 @@ watch([mode, index, () => scenes.value.length, playing], ([current, id, count, r
 }, { immediate: true })
 watch([mode, () => scene.value?.id, controlSet], ([current, id]) => {
   if (current === 'songs' && id !== undefined) preloadImages(sceneFiles(id), true)
+  if (current === 'songs' && id === 16) preloadImages([asset('scenes/16-petals.webp')])
+  if (current === 'songs' && id === 1) preloadImages([asset('scenes/01-swipe.webp')])
 })
 // Scrolls the sidebar's current item into view if it is not.
 function revealCurrent(smooth: boolean) {
@@ -543,18 +608,26 @@ const mvHeart = computed(() => mode.value === 'mv' && track.value === mvTrack &&
 const heartLiked = computed(() => mvHeart.value ? MV_LIKED.has(scene.value!.id) : !!likeTarget.value?.liked)
 // Only clicks move the pen. On song changes use the saved endpoint immediately.
 const inkFrame = ref<number | null>(null)
+function blendPaper(from: number[], to: string, p: number) {
+  const t = p*p*(3-2*p)
+  return '#' + from.map((c, i) => {
+    const target = parseInt(to.slice(1 + 2*i, 3 + 2*i), 16)
+    return Math.round(c + (target - c)*t).toString(16).padStart(2, '0')
+  }).join('')
+}
 // ダーリンダンス: the sleeve pink and the original scene background, timed to the drip.
 // Use the same frame on reversal, including when clicked mid-animation.
 const theme = computed(() => {
   const s = scene.value
+  // Sampled from the falling petal in 16-first.webp.
+  if (s?.id === 16 && mode.value === 'songs') {
+    const p = petalPhase.value
+    return { paper: blendPaper([252, 245, 232], s.bg, 1 - p), ink: s.ink }
+  }
   if (s?.id !== 34) return { paper: s?.bg ?? '#fcfcfc', ink: s?.ink ?? '#111316' }
   const last = (tool('heart')?.scribbleFrames ?? 65) - 1
   const p = inkFrame.value === null ? Number(heartLiked.value) : inkFrame.value / last
-  const t = p*p*(3-2*p)
-  const paper = '#' + [252, 183, 225].map((c, i) => {
-    const target = parseInt(s.bg.slice(1 + 2*i, 3 + 2*i), 16)
-    return Math.round(c + (target - c)*t).toString(16).padStart(2, '0')
-  }).join('')
+  const paper = blendPaper([252, 183, 225], s.bg, p)
   return { paper, ink: '#ffffff' }
 })
 let inkRaf = 0
@@ -562,13 +635,31 @@ function stopInk() {
   cancelAnimationFrame(inkRaf)
   inkFrame.value = null
 }
+function plainSleeve(s: Scene): Scene { return { ...s, atlasSuffix: '-sleeve' } }
 function likedArt(s: Scene): Scene { return { ...s, atlasSuffix: '-liked' } }
 const activeArt = computed(() => {
   const s = scene.value
   // As the heart shows it: while the MV plays, the video's own art.
+  if (s?.sleeve && !heartLiked.value) return plainSleeve(s)
   return s?.likedAtlas && heartLiked.value ? likedArt(s) : s
 })
+// 31 liked: the canvas is hidden while its liked atlas loads, so the card stays rose.
+const roseCard = computed(() => mode.value === 'songs' && activeArt.value?.id === 31 && activeArt.value.atlasSuffix === '-liked')
+// While an atlas downloads the card shows one of its own cells at full resolution
+// (scripts/make_posters.py: NN[-liked]-first / -last), placed exactly where the stage
+// draws it, so nothing is blurred and nothing moves when the atlas arrives.
+// Submitted songs have no posters and keep their thumbnail.
+const poster = computed(() => {
+  const art = activeArt.value
+  if (loaded.value || !art || art.urls) return
+  const { x, y, w, h } = stageGeometry(art, artLayout.value)
+  return {
+    src: sceneFile(art, `${art.atlasSuffix ?? ''}-${frame.value === holdFrame(art) ? 'last' : 'first'}`),
+    style: { left: cq(x + (728 - stageWidth) / 2), top: `calc(-34.52% + ${cq(y)})`, width: cq(w), height: cq(h) },
+  }
+})
 function thumb(s: Scene, liked?: boolean) {
+  if (s.sleeve && !liked) return sceneFile(s, '-sleeve-thumb')
   return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')
 }
 watch([activeArt, mode], ([current], [previous]) => {
@@ -602,6 +693,10 @@ function drawInk(liked: boolean, frames: number, ms = 1500) {
 }
 
 // A heart with liked 'bleed' (ヒバナ) shakes the whole player when it is liked.
+// A like during the intro waits for the last key to settle. Restoring a saved
+// like never replays the sweep.
+const meltSweep = ref(false)
+watch([scene, mode, likeTarget], () => { meltSweep.value = false })
 const hit = ref(false)
 // While the like replays the swing, the player follows the cover's pan; afterwards it springs back.
 const swaying = ref(false)
@@ -618,8 +713,15 @@ function toggleLike() {
   if (!item) return
   // From the video's look, a click flips what is shown, and the heart becomes the listener's.
   const shown = heartLiked.value
+  const blossom = scene.value?.id === 16 && mode.value === 'songs'
+  if (blossom) petalFrom.value = petalPhase.value
   if (mvHeart.value) heartTouched.value = scene.value!.id
   item.liked = !shown
+  if (blossom) {
+    introOnPlay = false
+    replay(0, true)
+  }
+  if (scene.value?.id === 1 && mode.value === 'songs') meltSweep.value = item.liked
   const frames = tool('heart')?.scribbleFrames
   if (frames) drawInk(item.liked, frames, tool('heart')?.scribbleMs)
   if (item.liked && tool('heart')?.replayCover && mode.value === 'songs' && intro === 'done' && !loopScene.value) replay(0)
@@ -730,7 +832,13 @@ function play() {
     message(error.name === 'NotAllowedError' ? '点播放键继续' : '无法播放，请检查音频格式')
   })
 }
-function toggle() { if (audio.value!.paused) play(); else audio.value!.pause() }
+// A pause by the listener makes the next start replay the card's intro (songs mode).
+// Stalls, track ends and song changes do not; showScene resets the flag.
+function pause() {
+  if (mode.value === 'songs') introOnPlay = true
+  audio.value!.pause()
+}
+function toggle() { if (audio.value!.paused) play(); else pause() }
 // Seeking keeps the play/pause state; time and lyrics update at once.
 function seekTo(t: number) {
   const a = audio.value!
@@ -783,6 +891,21 @@ function neighbor(delta: number, wrap: boolean) {
     const item = list[(i % n + n) % n]
     if (item.src) return item
   }
+}
+// Swipe the card left / right (touch or pen) for the next / previous song.
+// Controls keep their own gestures; a mostly vertical move is left to scrolling.
+let swipeStart: { id: number, x: number, y: number, t: number } | null = null
+function swipeDown(e: PointerEvent) {
+  const target = e.target as Element
+  swipeStart = e.pointerType === 'mouse' || target.closest('button, input, a, .tools, .progress, .transport, .modes') ? null
+    : { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }
+}
+function swipeUp(e: PointerEvent) {
+  const start = swipeStart
+  swipeStart = null
+  if (!start || e.type === 'pointercancel' || start.id !== e.pointerId || e.timeStamp - start.t > 700) return
+  const dx = e.clientX - start.x, dy = e.clientY - start.y
+  if (Math.abs(dx) > Math.max(48, Math.min(96, innerWidth * .12)) && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1)
 }
 const sceneSteps = computed(() => mode.value === 'mv' && queue.value.length === 1)
 function step(delta: number) {
@@ -879,7 +1002,7 @@ function setPlaybackState(state: MediaSessionPlaybackState) {
   updatePosition()
 }
 const mediaActions: [MediaSessionAction, MediaSessionActionHandler][] = [
-  ['play', play], ['pause', () => audio.value!.pause()], ['previoustrack', () => step(-1)], ['nexttrack', () => step(1)],
+  ['play', play], ['pause', pause], ['previoustrack', () => step(-1)], ['nexttrack', () => step(1)],
   ['seekto', details => { if (details.seekTime !== undefined) seekTo(details.seekTime) }],
   ['seekbackward', () => seekTo(audio.value!.currentTime - seekStep)],
   ['seekforward', () => seekTo(audio.value!.currentTime + seekStep)],
@@ -1051,7 +1174,7 @@ onUnmounted(() => {
 
 <template>
   <main :style="{ '--paper': theme.paper, '--ink': theme.ink, '--read': readable, '--buttons': layout.controls / 100, '--card': `${layout.cardSize}dvh` }"
-    :class="{ focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
+    :class="{ 'petal-replay': petalReplay && mode === 'songs' && scene?.id === 16, focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
     :data-character-scale="layout.character" @pointerdown.self="panel = ''">
     <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @progress="audioProgress" @pause="paused"
       @ended="ended" @durationchange="durationChanged" @timeupdate="sync" @seeked="sync(); updatePosition()" />
@@ -1104,7 +1227,7 @@ onUnmounted(() => {
       </aside>
     </Transition>
 
-    <section class="player" :class="{ hit, swaying }" :style="[motionStyle || {}, { translate: sway }]" aria-label="音乐播放器" @pointerdown.self="panel = ''">
+    <section class="player" :class="{ hit, swaying }" :style="[motionStyle || {}, { translate: sway }]" aria-label="音乐播放器" @pointerdown.self="panel = ''" @pointerdown.passive="swipeDown" @pointerup.passive="swipeUp" @pointercancel="swipeUp">
       <div class="topline row">
         <button class="focus-toggle" :aria-label="focus ? '退出专注歌词' : '专注歌词'" :title="mode === 'mv' ? '专注歌词（切到歌单模式，显示这首歌的歌词）' : focus ? '退出专注歌词' : '专注歌词'" :aria-pressed="focus" @click="toggleFocus"><ChevronDown/></button>
         <button aria-label="更多选项" title="更多选项" @click="togglePanel('more')"><EllipsisVertical/></button>
@@ -1114,9 +1237,14 @@ onUnmounted(() => {
         <button aria-label="歌单模式" title="歌单模式：每首歌对应一个场景" :aria-pressed="mode === 'songs'" @click="setMode('songs')">歌单</button>
       </div>
       <div class="art" @click="panel = ''">
-        <img v-if="scene && !loaded" class="poster" :src="thumb(scene, likeTarget?.liked)" alt="">
+        <img v-if="scene?.urls && !loaded" class="poster" :src="thumb(scene, heartLiked)" alt="">
       </div>
-      <Hibikase v-if="mode === 'songs' && scene?.id === 21" :frame="frame" :layout="layout" :loaded="loaded" />
+      <img v-if="poster" :key="poster.src" class="cell-poster" :src="poster.src" :style="poster.style" fetchpriority="high" alt="">
+      <div v-if="petalStyle" class="cell-poster" :style="petalStyle" aria-hidden="true"/>
+      <MeltLights v-if="meltSweep && scene?.id === 1 && loaded && frame === holdFrame(scene)" :scene="scene" :layout="artLayout" @done="meltSweep = false"/>
+      <BackgroundEffects v-if="mode === 'songs' && scene && (scene.id === 3 || scene.id === 17)" :key="scene.id"
+        :scene="scene" :layout="artLayout" :settled="loaded && frame === 29" :playing="playing"/>
+      <Hibikase v-if="mode === 'songs' && scene?.id === 21" :frame="frame" :layout="artLayout" :loaded="loaded" />
       <canvas ref="canvas" :style="{ width: (stageWidth / 728 * 100) + '%' }" :class="{ visible: loaded }" :aria-label="`${scene?.title ?? ''}场景动画`" />
       <div class="tools" :class="geometry ? 'skinned' : 'row'">
         <button aria-label="播放列表" :title="sidebarOpen ? '收起播放列表' : '展开播放列表'" :aria-expanded="sidebarOpen" :style="geometry && toolStyle('list')" @click="toggleSidebar">
@@ -1127,8 +1255,19 @@ onUnmounted(() => {
             <img v-for="part in ['top', 'core', 'bottom']" :key="part" :class="part" :src="skinFile(scene!.id, 'heart-' + part)" alt="">
             <img class="kokoro" :src="controlFile(27, 'heart-kokoro.svg')" alt="">
           </span>
+          <BlossomHeart v-else-if="scene?.id === 16 && mode === 'songs'" :liked="heartLiked" :phase="petalPhase" :progress="petalReplay ? petalProgress : 1"/>
           <i v-else-if="tool('heart')" :key="tool('heart')?.scribbleFrames || ['bleed', 'vanish', 'reveal', 'water', 'stripes', 'fillin', 'drain', 'censor'].includes(tool('heart')?.liked ?? '') ? 'ink' : `${scene?.id}-${heartLiked}`" class="icon" :class="{ scribble: tool('heart')?.scribbleFrames, anim: tool('heart')?.frames, tint: heartLiked && tool('heart')?.liked === 'tint', bleed: tool('heart')?.liked === 'bleed', vanish: tool('heart')?.liked === 'vanish', reveal: tool('heart')?.liked === 'reveal', fillin: tool('heart')?.liked === 'fillin', drain: tool('heart')?.liked === 'drain', censor: tool('heart')?.liked === 'censor', water: tool('heart')?.liked === 'water', stripes: tool('heart')?.liked === 'stripes' }" :style="iconStyle('heart', heartLiked)"/>
-          <Heart v-else :class="{ liked: heartLiked }"/>
+          <svg v-else-if="scene?.id === 31 && heartLiked" class="rose-heart" viewBox="0 0 24 24" aria-hidden="true">
+            <!-- Sampled from the two checker tiles on the held heart. -->
+            <defs>
+              <pattern id="rose-checks" patternUnits="userSpaceOnUse" width="8" height="8">
+                <rect width="8" height="8" fill="#fdfdfd"/>
+                <path d="M0 0h4v4H0zM4 4h4v4H4z" fill="#e5b8a9"/>
+              </pattern>
+            </defs>
+            <path d="M12 21.5 3.2 13C-3 6.5 5.7-1.8 12 5.4 18.3-1.8 27 6.5 20.8 13Z" fill="url(#rose-checks)" stroke="#c4767e" stroke-width="1" stroke-linejoin="round"/>
+          </svg>
+          <Heart v-else-if="!scene?.sleeve" :class="{ liked: heartLiked }"/>
         </button>
         <button aria-label="投稿歌曲" title="投稿歌曲：上传一首歌和它的卡片、特效，审核通过后上线" :style="geometry && toolStyle('plus')" @click="openSubmit">
           <i v-if="tool('plus')" class="icon" :class="{ anim: tool('plus')?.frames }" :style="iconStyle('plus')"/><Plus v-else/>
@@ -1137,9 +1276,10 @@ onUnmounted(() => {
       <div class="progress" :class="{ skinned: geometry, bold: timeStyle.bold, italic: timeStyle.italic, glow: timeStyle.glow, blur: timeStyle.blur, 'hide-end': timeStyle.hideEnd }" :style="progressStyle">
         <div v-if="geometry && scene" class="bar" aria-hidden="true">
           <i v-if="offsets" class="motion-line" :style="{ backgroundImage: `url(${skinFile(scene.id, 'line')})` }"/>
+          <i v-else-if="scene.id === 30" class="pencil-line" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
           <i v-else class="rest" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
           <i v-if="geometry.buffer" class="buffer" :style="{ backgroundImage: `url(${controlFile(scene.id, 'buffer')})` }"/>
-          <i v-if="!offsets" class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/>
+          <i v-if="!offsets && scene.id !== 30" class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/>
           <img class="knob" :src="skinFile(scene.id, 'knob')" alt="">
         </div>
         <input type="range" min="0" :max="duration || 1" step="0.01" :value="time" aria-label="播放进度" @input="seek">
@@ -1150,6 +1290,11 @@ onUnmounted(() => {
           <div v-if="lyric" :key="lyricIndex">
             <p>{{ lyricMode === 'tr' ? lyric.tr || lyric.text : lyric.text }}</p>
             <p v-if="lyricMode === 'both' && lyric.tr" class="tr">{{ lyric.tr }}</p>
+          </div>
+          <!-- Before the first line: the song name. -->
+          <div v-else-if="lyricIndex < 0 && lyricHead" key="head" class="title">
+            <p>{{ lyricHead.title }}</p>
+            <p v-if="lyricHead.zh" class="zh">{{ lyricHead.zh }}</p>
           </div>
         </Transition>
       </button>
