@@ -1346,6 +1346,16 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowRight') step(1)
   if (e.key === 'ArrowLeft') step(-1)
 }
+// Rotating or resizing the window snaps the layout (like a native app) instead of
+// running the player's size / position transitions, which are for in-app moves
+// (sidebar, focus mode).
+const resizing = ref(false)
+let resizeTimer = 0
+function onResize() {
+  resizing.value = true
+  clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(() => { resizing.value = false }, 350)
+}
 let stopLayoutSync = () => {}, stopTitleSync = () => {}, stopIntroSync = () => {}
 onMounted(async () => {
   warmStage()
@@ -1355,6 +1365,7 @@ onMounted(async () => {
     if (!embed && !coarse) whenIdle(() => { if (mode.value === 'songs') preloadControls(Object.keys(value).map(Number)) })
   }).catch(() => {})
   window.addEventListener('keydown', onKey)
+  window.addEventListener('resize', onResize)
   document.addEventListener('fullscreenchange', onFullscreen)
   document.addEventListener('webkitfullscreenchange', onFullscreen)
   for (const query of [wideQuery, shortQuery, roomyQuery]) query.addEventListener('change', measure)
@@ -1416,6 +1427,8 @@ onUnmounted(() => {
   stopIntroSync()
   for (const item of imported) URL.revokeObjectURL(item.src!)
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('resize', onResize)
+  clearTimeout(resizeTimer)
   window.removeEventListener('pagehide', saveResume)
   document.removeEventListener('fullscreenchange', onFullscreen)
   document.removeEventListener('webkitfullscreenchange', onFullscreen)
@@ -1426,7 +1439,7 @@ onUnmounted(() => {
 
 <template>
   <main :style="{ '--paper': theme.paper, '--ink': theme.ink, '--read': readable, '--buttons': layout.controls / 100, '--card': `${layout.cardSize}dvh` }"
-    :class="{ 'petal-replay': petalReplay && mode === 'songs' && scene?.id === 16, focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
+    :class="{ 'petal-replay': petalReplay && mode === 'songs' && scene?.id === 16, focus: focus && lyricsColumn, wide, roomy, resizing, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
     :data-character-scale="layout.character" @pointerdown.self="panel = ''">
     <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @progress="audioProgress" @pause="paused"
       @ended="ended" @durationchange="durationChanged" @timeupdate="sync()" @seeked="sync(true); updatePosition()" />
