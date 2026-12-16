@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { layoutDefaults, layoutFields, layoutKey, onLayoutChange, onTitleLangChange, parseLayout, readLayout, readTitleLang, saveLayout,
-  saveTitleLang, titleLangs, type Layout } from '../layout'
+  saveTitleLang, titleLangs, readResumeIntro, saveResumeIntro, onResumeIntroChange, type Layout } from '../layout'
 import { loadScenes, type Scene } from '../stage'
 
 // Every change is saved at once; open players (and the preview iframe) pick it up
@@ -11,6 +11,8 @@ watch(layout, () => saveLayout(layout))
 // Song-name language for the player: 日文 or 日文 + 中文 (default).
 const titleLang = ref(readTitleLang())
 watch(titleLang, value => saveTitleLang(value))
+const resumeIntro = ref(readResumeIntro())
+watch(resumeIntro, value => saveResumeIntro(value))
 const status = ref<{ text: string, error: boolean }>()
 function report(text: string, error = false) { status.value = { text, error } }
 function reset() {
@@ -63,16 +65,17 @@ const previewScene = ref(0)
 function sticksOut({ box: [x, y, w, h] }: Scene) { return x < 136 || y < 426 || x + w > 944 || y + h > 1234 }
 function sendScene() { preview.value?.contentWindow?.postMessage({ previewScene: previewScene.value }, location.origin) }
 watch(previewScene, sendScene)
-let stopLayoutSync = () => {}, stopTitleSync = () => {}
+let stopLayoutSync = () => {}, stopTitleSync = () => {}, stopIntroSync = () => {}
 onMounted(async () => {
   stopLayoutSync = onLayoutChange(next => Object.assign(layout, next))
   stopTitleSync = onTitleLangChange(next => { titleLang.value = next })
+  stopIntroSync = onResumeIntroChange(next => { resumeIntro.value = next })
   try {
     scenes.value = await loadScenes()
     previewScene.value = scenes.value.find(sticksOut)?.id ?? 0
   } catch { report('场景清单加载失败', true) }
 })
-onUnmounted(() => { stopLayoutSync(); stopTitleSync() })
+onUnmounted(() => { stopLayoutSync(); stopTitleSync(); stopIntroSync() })
 </script>
 
 <template>
@@ -94,6 +97,13 @@ onUnmounted(() => { stopLayoutSync(); stopTitleSync() })
         </label>
       </div>
       <p class="note">选“日文 + 中文”时，播放列表、手机歌词页和系统媒体控制里会附上中文名。</p>
+
+      <h2>暂停后恢复播放</h2>
+      <div class="segmented" role="radiogroup" aria-label="暂停后恢复播放">
+        <label><input type="radio" name="resume-intro" :value="false" v-model="resumeIntro">直接继续</label>
+        <label><input type="radio" name="resume-intro" :value="true" v-model="resumeIntro">重播出场动画</label>
+      </div>
+      <p class="note">歌单模式下，暂停后再播放时是否重播卡片的出场动画。设置保存在本浏览器。</p>
 
       <h2>导出</h2>
       <div class="buttons">

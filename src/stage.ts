@@ -56,10 +56,19 @@ export function geometry(scene: Scene, layout: Layout) {
   return { x: clamp(x, w, stageWidth), y: clamp(y, h, stageHeight), w, h }
 }
 
-type AtlasImage = HTMLImageElement | HTMLCanvasElement
+type AtlasImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap
 
 async function loadAtlas(scene: Scene): Promise<AtlasImage> {
-  async function decode(url: string) {
+  // Decoded off the main thread into a bitmap that stays decoded: an <img>
+  // after decode() may still be decoded again (synchronously, ~40 MB of lossless
+  // WebP) the first time its pixels are read. Same pixels either way.
+  async function decode(url: string): Promise<HTMLImageElement | ImageBitmap> {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const response = await fetch(url)
+        if (response.ok) return await createImageBitmap(await response.blob())
+      } catch { /* fall back to <img> */ }
+    }
     const image = new Image()
     image.src = url
     await image.decode()
@@ -71,10 +80,19 @@ async function loadAtlas(scene: Scene): Promise<AtlasImage> {
   const sheet = document.createElement('canvas')
   sheet.width = base.width
   sheet.height = base.height
-  const ctx = sheet.getContext('2d')!
+  // CPU-backed, so cutting cells from it needs no GPU read-back.
+  const ctx = sheet.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(base, 0, 0)
   ctx.drawImage(patch, 0, 0)
+  free(base)
+  free(patch)
   return sheet
+}
+
+function free(image: AtlasImage) {
+  if (image instanceof HTMLImageElement) image.src = ''
+  else if (image instanceof HTMLCanvasElement) image.width = 0
+  else image.close()
 }
 
 interface Backend<R> {
@@ -163,7 +181,7 @@ function canvasStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void)
   const ctx = canvas.getContext('2d')!
   return cachedStage<AtlasImage>({
     prepare: image => image,
-    release: image => { if (image instanceof HTMLImageElement) image.src = ''; else image.width = 0 },
+    release: image => free(image),
     paint(image, scene, frame, { x, y, w, h }) {
       const sw = image.width / scene.cols, sh = image.height / scene.rows
       ctx.clearRect(0, 0, stageWidth, stageHeight)
@@ -188,32 +206,79 @@ export function warmStage() { webglPixi()?.catch(() => {}) }
 export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void): Promise<Stage> {
   const loading = webglPixi()
   if (!loading) return canvasStage(canvas, onReady)
-  const { Application, Rectangle, Sprite, Texture } = await loading
+  const { Application, Sprite, Texture } = await loading
   const app = new Application()
   await app.init({ canvas, width: stageWidth, height: stageHeight, backgroundAlpha: 0,
     autoStart: false, preference: 'webgl', eventMode: 'none', resolution: .8 })
   const sprite = new Sprite()
   app.stage.addChild(sprite)
-  type Atlas = { atlas: InstanceType<typeof Texture>, frames: InstanceType<typeof Texture>[] }
+  // One small texture per cell instead of the whole atlas: a whole-atlas upload
+  // (about 3600×2900, 40 MB) blocked the main thread for tens of milliseconds on
+  // phones, at every switch and whenever a prefetched atlas arrived. A cell is
+  // cut and uploaded when first painted, the rest a few at a time when idle;
+  // once all are on the GPU the decoded atlas is let go.
+  type Atlas = { image: AtlasImage | null, scene: Scene, frames: (InstanceType<typeof Texture> | undefined)[], left: number, released: boolean }
+  function cell(atlas: Atlas, i: number) {
+    const ready = atlas.frames[i]
+    if (ready || !atlas.image) return ready
+    const { cols, rows } = atlas.scene
+    const w = Math.round(atlas.image.width / cols), h = Math.round(atlas.image.height / rows)
+    const piece = document.createElement('canvas')
+    piece.width = w
+    piece.height = h
+    // CPU-backed: uploading a GPU canvas to WebGL first reads it back (≈200 ms on phones).
+    piece.getContext('2d', { willReadFrequently: true })!.drawImage(atlas.image, i % cols * w, Math.floor(i / cols) * h, w, h, 0, 0, w, h)
+    const texture = Texture.from(piece, true)
+    app.renderer.texture.initSource(texture.source)
+    atlas.frames[i] = texture
+    if (--atlas.left === 0) dropImage(atlas)
+    return texture
+  }
+  function dropImage(atlas: Atlas) {
+    const image = atlas.image
+    atlas.image = null
+    if (image) free(image)
+  }
+  // Idle warm-up: the resting frame first, then the intro in order.
+  const warmQueue: [Atlas, number][] = []
+  let warming = false
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+  function warmNext() {
+    warming = false
+    while (warmQueue.length) {
+      const [atlas, i] = warmQueue.shift()!
+      if (atlas.released || atlas.frames[i]) continue
+      cell(atlas, i)
+      break
+    }
+    if (warmQueue.length) scheduleWarm()
+  }
+  function scheduleWarm() {
+    if (warming) return
+    warming = true
+    // One cell per task: an idle callback can run several queued ones back to back.
+    setTimeout(() => idle ? idle(warmNext, { timeout: 200 }) : warmNext(), 20)
+  }
   return cachedStage<Atlas>({
     prepare(image, scene) {
-      const atlas = Texture.from(image, true)
-      const { source, width, height } = atlas
-      // Upload now so the first frame of a prefetched scene does not stall.
-      app.renderer.texture.initSource(source)
-      const w = width / scene.cols, h = height / scene.rows
-      const frames = Array.from({ length: scene.cols * scene.rows }, (_, i) => new Texture({
-        source, frame: new Rectangle(i % scene.cols * w, Math.floor(i / scene.cols) * h, w, h),
-      }))
-      return { atlas, frames }
+      const count = scene.cols * scene.rows
+      const atlas: Atlas = { image, scene, frames: new Array(count), left: count, released: false }
+      const rest = Math.min(holdFrame(scene), count - 1)
+      warmQueue.push([atlas, rest], ...Array.from({ length: count }, (_, i) => [atlas, i] as [Atlas, number]))
+      scheduleWarm()
+      return atlas
     },
-    release({ atlas, frames }) {
-      if (frames.includes(sprite.texture)) sprite.texture = Texture.EMPTY
-      frames.forEach(frame => frame.destroy(false))
-      atlas.destroy(true)
+    release(atlas) {
+      atlas.released = true
+      if (atlas.frames.includes(sprite.texture)) sprite.texture = Texture.EMPTY
+      for (const texture of atlas.frames) texture?.destroy(true)
+      atlas.frames = []
+      dropImage(atlas)
     },
-    paint({ frames }, _scene, frame, { x, y, w, h }) {
-      sprite.texture = frames[frame]
+    paint(atlas, _scene, frame, { x, y, w, h }) {
+      const texture = cell(atlas, frame)
+      if (!texture) return
+      sprite.texture = texture
       sprite.position.set(x, y)
       sprite.width = w
       sprite.height = h

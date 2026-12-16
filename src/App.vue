@@ -4,7 +4,7 @@ import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, E
 import { cardPan } from './cardPan'
 import { createFader } from './fade'
 import { createStage, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
-import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
+import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
 import BackgroundEffects from './BackgroundEffects.vue'
@@ -93,6 +93,8 @@ const REPO = 'https://github.com/mengchunm/miku-miku-playlist'
 const mvTrack = reactive<Track>({ key: 'mv', title: 'Miku Miku Playlist v3.9', artist: '', src: asset('playlist.m4a'), scene: 0, liked: false })
 const catalog = reactive<Track[]>([])
 const titleLang = ref(readTitleLang())
+// Admin setting (off by default): pause → play replays the card's intro.
+let resumeIntro = readResumeIntro()
 // The Chinese name when it is shown and differs from the Japanese one.
 // Playlist titles stay on one line; hovering a row scrolls a title that does not fit.
 function marquee(event: Event) {
@@ -832,6 +834,7 @@ function started() {
   setTimeout(() => setBusy(false), 1500)
   scheduleWarm()
   playing.value = true
+  if (!pausing) wantPlay.value = null
   // A seek while a pause fades out also fires 'playing': not a new start.
   if (!pausing) fader?.fadeIn()
   cancelAnimationFrame(raf)
@@ -844,6 +847,7 @@ function started() {
 }
 function paused() {
   pausing = false
+  wantPlay.value = null
   buffering.value = false
   clearTimeout(stallTimer)
   saveResume()
@@ -855,8 +859,13 @@ let fader: ReturnType<typeof createFader> | undefined
 function fade() { return fader ??= createFader(audio.value!) }
 // Set while a pause fades out; a tap on play then cancels it.
 let pausing = false
+// The play / pause button shows what was asked for at once; the audio follows
+// (a pause fades out, a start may wait for data).
+const wantPlay = ref<boolean | null>(null)
+const shownPlaying = computed(() => wantPlay.value ?? playing.value)
 function play() {
   pausing = false
+  wantPlay.value = true
   fade().prepare()
   fade().beforePlay()
   audio.value!.play().catch(error => {
@@ -869,8 +878,9 @@ function play() {
 // A pause by the listener makes the next start replay the card's intro (songs mode).
 // Stalls, track ends and song changes do not; showScene resets the flag.
 function pause() {
-  if (mode.value === 'songs') introOnPlay = true
+  if (mode.value === 'songs' && resumeIntro) introOnPlay = true
   pausing = true
+  wantPlay.value = false
   fade().prepare()
   void fade().pause()
 }
@@ -1184,7 +1194,7 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowRight') step(1)
   if (e.key === 'ArrowLeft') step(-1)
 }
-let stopLayoutSync = () => {}, stopTitleSync = () => {}
+let stopLayoutSync = () => {}, stopTitleSync = () => {}, stopIntroSync = () => {}
 onMounted(async () => {
   warmStage()
   loadControls().then(value => {
@@ -1199,6 +1209,7 @@ onMounted(async () => {
   if (embed) window.addEventListener('message', previewScene)
   stopLayoutSync = onLayoutChange(next => Object.assign(layout, next))
   stopTitleSync = onTitleLangChange(next => { titleLang.value = next })
+  stopIntroSync = onResumeIntroChange(next => { resumeIntro = next })
   bindMediaSession(true)
   const resume = readResume()
   // restoring: the loads below must not overwrite the saved position with 0.
@@ -1247,6 +1258,7 @@ onUnmounted(() => {
   bindMediaSession(false)
   stopLayoutSync()
   stopTitleSync()
+  stopIntroSync()
   for (const item of imported) URL.revokeObjectURL(item.src!)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('pagehide', saveResume)
@@ -1385,12 +1397,12 @@ onUnmounted(() => {
       </button>
       <div v-if="geometry && scene" class="transport skinned">
         <button :aria-label="sceneSteps ? '上一场景' : '上一首'" :style="buttonStyle(geometry.buttons.prev)" @click="step(-1)"><img :src="skinFile(scene.id, 'prev')" alt=""></button>
-        <button class="play" :class="{ buffering }" :aria-label="playing ? '暂停' : '播放'" :style="buttonStyle(geometry.buttons[playing ? 'pause' : 'play'])" @click="toggle"><img :src="skinFile(scene.id, playing ? 'pause' : 'play')" alt=""></button>
+        <button class="play" :class="{ buffering }" :aria-label="shownPlaying ? '暂停' : '播放'" :style="buttonStyle(geometry.buttons[shownPlaying ? 'pause' : 'play'])" @click="toggle"><img :src="skinFile(scene.id, shownPlaying ? 'pause' : 'play')" alt=""></button>
         <button :aria-label="sceneSteps ? '下一场景' : '下一首'" :style="buttonStyle(geometry.buttons.next)" @click="step(1)"><img :src="skinFile(scene.id, 'next')" alt=""></button>
       </div>
       <div v-else class="transport row">
         <button :aria-label="sceneSteps ? '上一场景' : '上一首'" @click="step(-1)"><svg viewBox="0 0 32 32"><path d="M3 6h3v9L17 7v8L29 7v18l-12-8v8L6 17v9H3z"/></svg></button>
-        <button class="play" :class="{ buffering }" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><Pause v-if="playing"/><Play v-else/></button>
+        <button class="play" :class="{ buffering }" :aria-label="shownPlaying ? '暂停' : '播放'" @click="toggle"><Pause v-if="shownPlaying"/><Play v-else/></button>
         <button :aria-label="sceneSteps ? '下一场景' : '下一首'" @click="step(1)"><svg viewBox="0 0 32 32"><path d="M29 6h-3v9L15 7v8L3 7v18l12-8v8l11-8v9h3z"/></svg></button>
       </div>
     </section>

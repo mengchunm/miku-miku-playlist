@@ -70,3 +70,23 @@ export function onTitleLangChange(callback: (value: TitleLang) => void) {
   window.addEventListener('storage', listener)
   return () => window.removeEventListener('storage', listener)
 }
+
+// Pause → play replays the card's intro (songs mode). Off unless turned on in
+// admin.html; open players follow through the storage event.
+export const resumeIntroKey = 'miku-resume-intro'
+
+export function readResumeIntro(): boolean {
+  try { return localStorage.getItem(resumeIntroKey) === '1' } catch { return false }
+}
+
+export function saveResumeIntro(on: boolean) {
+  try { localStorage.setItem(resumeIntroKey, on ? '1' : '0') } catch { /* session only */ }
+}
+
+export function onResumeIntroChange(callback: (on: boolean) => void) {
+  const listener = (e: StorageEvent) => {
+    if (e.key === resumeIntroKey || e.key === null) callback(e.newValue === '1')
+  }
+  window.addEventListener('storage', listener)
+  return () => window.removeEventListener('storage', listener)
+}
