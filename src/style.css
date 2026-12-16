@@ -159,6 +159,9 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 @media (prefers-reduced-motion: reduce) { .player.hit { animation: none } }
 /* 命に嫌われている。: the pen is driven from App.vue (drawInk); no press-scale so rapid clicks don't twitch. */
 .tools.skinned .like.drawing:active { transform: none }
+/* MV playback: the heart is shown as drawn in the video on each scene, without the like animations. */
+.tools .like.mv *, .tools .like.mv *::before, .tools .like.mv *::after { transition: none !important }
+.tools .like.mv .icon:not(.anim) { animation: none !important }
 /* 気まぐれメルシィ: a liked heart fades into the artwork behind it. */
 /* エイリアンエイリアン: the white heart turns into the black line on the background's red when liked. */
 .tools.skinned .icon.reveal { position: relative }

@@ -32,6 +32,53 @@ function assetVersions(): Plugin {
   }
 }
 
+// Four seconds of MV controls in one cacheable file. Each record is a name length,
+// UTF-8 name, big-endian byte length and the original image, without re-encoding.
+function mvSkins(): Plugin {
+  const id = 'virtual:mv-skins'
+  const devFiles = new Map<string, Buffer>()
+  let dev = false
+  return {
+    name: 'mv-skins',
+    configureServer(server) {
+      dev = true
+      server.middlewares.use((req, res, next) => {
+        const bytes = devFiles.get(req.url ?? '')
+        if (!bytes) return next()
+        res.setHeader('Content-Type', 'application/octet-stream')
+        res.end(bytes)
+      })
+    },
+    resolveId(source) { return source === id ? '\0' + id : undefined },
+    load(source) {
+      if (source !== '\0' + id) return
+      const manifest = 'public/controls/manifest.json'
+      this.addWatchFile(manifest)
+      const scenes: Record<string, { files: string[] }> = JSON.parse(readFileSync(manifest, 'utf8'))
+      const urls: Record<string, string> = {}
+      const ids = Object.keys(scenes).map(Number).sort((a, b) => a - b)
+      for (let i = 0; i < ids.length; i += 4) {
+        const batch = ids.slice(i, i + 4)
+        const files = new Set(batch.flatMap(n => scenes[n].files))
+        if (batch.includes(27)) files.add('27-heart-kokoro.svg')
+        const data = Buffer.concat([...files].flatMap(name => {
+          const path = join('public/controls', name)
+          this.addWatchFile(path)
+          const bytes = readFileSync(path), label = Buffer.from(name), size = Buffer.alloc(4)
+          size.writeUInt32BE(bytes.length)
+          return [Buffer.from([label.length]), label, size, bytes]
+        }))
+        const hash = createHash('sha256').update(data).digest('hex').slice(0, 12)
+        const fileName = `assets/skin-${i}-${hash}.bin`
+        if (dev) devFiles.set('/' + fileName, data)
+        else this.emitFile({ type: 'asset', fileName, source: data })
+        for (const n of batch) urls[n] = fileName
+      }
+      return `export default ${JSON.stringify(urls)}`
+    },
+  }
+}
+
 // docs/SUBMIT.md, the package spec, rendered for the 规范教程 tab of submit.html (one source).
 function submitGuide(): Plugin {
   const id = 'virtual:submit-guide', file = 'docs/SUBMIT.md'
@@ -52,7 +99,7 @@ function submitGuide(): Plugin {
 // (submit.html) and its review (review.html), relative to the project root.
 const api = `http://127.0.0.1:${process.env.MIKU_PORT || 8787}`
 export default defineConfig({
-  plugins: [vue(), assetVersions(), submitGuide()], base: './',
+  plugins: [vue(), assetVersions(), mvSkins(), submitGuide()], base: './',
   // /api and /u go to the submission server (server/server.ts, MIKU_DEV=1) in development and tests.
   server: { proxy: { '/api': api, '/u/': api } },
   preview: { proxy: { '/api': api, '/u/': api } },

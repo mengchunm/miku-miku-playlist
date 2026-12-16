@@ -6,8 +6,9 @@ import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layo
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
 import { bufferedAhead, keepWarm, preloadImages, setBusy, warmAudio, whenIdle } from './preload'
+import { hasPack, hasSkin, warmSkins } from './mvSkins'
 import { asset } from './assets'
-import { TIMES, controlFile, cq, loadControls, registerControls, type Box, type ControlManifest, type ToolName } from './controls'
+import { MV_LIKED, TIMES, controlFile, cq, loadControls, registerControls, type Box, type ControlManifest, type ToolName } from './controls'
 import { fileUrl, loadUserCatalog, userControls, userScene, USER_ID_BASE, type UserEntry } from './usersongs'
 
 const audio = ref<HTMLAudioElement>()
@@ -271,7 +272,11 @@ const scene = computed<Scene | undefined>(() => (mode.value === 'songs' && scene
 // Progress bar and buttons cut out of the video for each scene (src/controls.ts,
 // scripts/build_controls.py). Without the manifest the plain controls are shown.
 const controlSet = ref<ControlManifest>({})
-const geometry = computed(() => scene.value ? controlSet.value[scene.value.id] : undefined)
+const geometry = computed(() => {
+  const id = scene.value?.id
+  if (id === undefined || (mode.value === 'mv' && !hasSkin(id))) return
+  return controlSet.value[id]
+})
 const offsets = computed(() => geometry.value?.offsets)
 const motionStyle = computed(() => offsets.value && ({
   '--cell': `${frame.value * 100 / (offsets.value.length - 1)}%`,
@@ -444,7 +449,7 @@ function prefetch() {
     ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
     : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
   const upcoming = ahead.map(next => next.likedAtlas && songOf(next.id)?.liked ? likedArt(next) : next)
-  preloadControls(ahead.map(s => s.id))
+  if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
   if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? scene.value! : likedArt(current))
@@ -453,10 +458,16 @@ function prefetch() {
 // Control images (buttons, icons, progress bar) of the current scene first, then the
 // upcoming ones; all of them once the page is idle.
 function sceneFiles(id: number) {
+  if (hasPack(id)) return []
   return (controlSet.value[id]?.files ?? []).map(name => /^(https?|blob):/.test(name) ? name : asset(`controls/${name}`))
 }
 function preloadControls(ids: number[]) { preloadImages(ids.flatMap(sceneFiles)) }
-watch([() => scene.value?.id, controlSet], ([id]) => { if (id !== undefined) preloadImages(sceneFiles(id), true) })
+watch([mode, index, () => scenes.value.length, playing], ([current, id, count, running]) => {
+  if (current === 'mv') warmSkins(id, count || 39, running)
+}, { immediate: true })
+watch([mode, () => scene.value?.id, controlSet], ([current, id]) => {
+  if (current === 'songs' && id !== undefined) preloadImages(sceneFiles(id), true)
+})
 // Scrolls the sidebar's current item into view if it is not.
 function revealCurrent(smooth: boolean) {
   const box = listBox.value, item = box?.querySelector<HTMLElement>('[aria-current=true]')
@@ -494,6 +505,11 @@ function pick(item: Track) {
   load(item, true)
 }
 const likeTarget = computed<Track | undefined>(() => track.value === mvTrack ? (scene.value && songOf(scene.value.id)) || undefined : track.value)
+// While the MV plays, the heart looks as in the video (MV_LIKED), until it is clicked in
+// that scene. Only the look: the stored likes stay the listener's own.
+const heartTouched = ref(-1)
+const mvHeart = computed(() => mode.value === 'mv' && track.value === mvTrack && playing.value && !!scene.value && heartTouched.value !== scene.value.id)
+const heartLiked = computed(() => mvHeart.value ? MV_LIKED.has(scene.value!.id) : !!likeTarget.value?.liked)
 // Only clicks move the pen. On song changes use the saved endpoint immediately.
 const inkFrame = ref<number | null>(null)
 // ダーリンダンス: the sleeve pink and the original scene background, timed to the drip.
@@ -502,7 +518,7 @@ const theme = computed(() => {
   const s = scene.value
   if (s?.id !== 34) return { paper: s?.bg ?? '#fcfcfc', ink: s?.ink ?? '#111316' }
   const last = (tool('heart')?.scribbleFrames ?? 65) - 1
-  const p = inkFrame.value === null ? Number(!!likeTarget.value?.liked) : inkFrame.value / last
+  const p = inkFrame.value === null ? Number(heartLiked.value) : inkFrame.value / last
   const t = p*p*(3-2*p)
   const paper = '#' + [252, 183, 225].map((c, i) => {
     const target = parseInt(s.bg.slice(1 + 2*i, 3 + 2*i), 16)
@@ -529,6 +545,7 @@ watch([activeArt, mode], ([current], [previous]) => {
   render()
 })
 watch([scene, likeTarget], stopInk)
+watch(() => scene.value?.id, () => { heartTouched.value = -1 })
 onUnmounted(stopInk)
 
 function drawInk(liked: boolean, frames: number, ms = 1500) {
@@ -567,7 +584,10 @@ let hitTimer = 0
 function toggleLike() {
   const item = likeTarget.value
   if (!item) return
-  item.liked = !item.liked
+  // From the video's look, a click flips what is shown, and the heart becomes the listener's.
+  const shown = heartLiked.value
+  if (mvHeart.value) heartTouched.value = scene.value!.id
+  item.liked = !shown
   const frames = tool('heart')?.scribbleFrames
   if (frames) drawInk(item.liked, frames, tool('heart')?.scribbleMs)
   if (item.liked && tool('heart')?.replayCover && mode.value === 'songs' && intro === 'done' && !loopScene.value) replay(0)
@@ -900,7 +920,7 @@ onMounted(async () => {
   loadControls().then(value => {
     controlSet.value = value
     // Phones (data and memory) only load the current and upcoming scenes' icons.
-    if (!embed && !coarse) whenIdle(() => preloadControls(Object.keys(value).map(Number)))
+    if (!embed && !coarse) whenIdle(() => { if (mode.value === 'songs') preloadControls(Object.keys(value).map(Number)) })
   }).catch(() => {})
   window.addEventListener('keydown', onKey)
   document.addEventListener('fullscreenchange', onFullscreen)
@@ -1040,13 +1060,13 @@ onUnmounted(() => {
         <button aria-label="播放列表" :title="sidebarOpen ? '收起播放列表' : '展开播放列表'" :aria-expanded="sidebarOpen" :style="geometry && toolStyle('list')" @click="toggleSidebar">
           <i v-if="tool('list')" class="icon" :class="{ anim: tool('list')?.frames }" :style="iconStyle('list')"/><ListMusic v-else/>
         </button>
-        <button class="like" :class="{ drawing: tool('heart')?.scribbleFrames }" aria-label="喜欢" :title="likeTarget?.liked ? '取消喜欢' : '喜欢'" :aria-pressed="likeTarget?.liked ?? false" :disabled="!likeTarget" :style="geometry && toolStyle('heart')" @click="toggleLike">
+        <button class="like" :class="{ drawing: tool('heart')?.scribbleFrames, mv: mvHeart }" aria-label="喜欢" :title="likeTarget?.liked ? '取消喜欢' : '喜欢'" :aria-pressed="heartLiked" :disabled="!likeTarget" :style="geometry && toolStyle('heart')" @click="toggleLike">
           <span v-if="tool('heart')?.liked === 'kanji'" class="kanji" aria-hidden="true">
             <img v-for="part in ['top', 'core', 'bottom']" :key="part" :class="part" :src="skinFile(scene!.id, 'heart-' + part)" alt="">
-            <img class="kokoro" :src="asset('controls/27-heart-kokoro.svg')" alt="">
+            <img class="kokoro" :src="controlFile(27, 'heart-kokoro.svg')" alt="">
           </span>
-          <i v-else-if="tool('heart')" :key="tool('heart')?.scribbleFrames || ['bleed', 'vanish', 'reveal', 'water', 'stripes', 'fillin', 'drain', 'censor'].includes(tool('heart')?.liked ?? '') ? 'ink' : `${scene?.id}-${likeTarget?.liked}`" class="icon" :class="{ scribble: tool('heart')?.scribbleFrames, anim: tool('heart')?.frames, tint: likeTarget?.liked && tool('heart')?.liked === 'tint', bleed: tool('heart')?.liked === 'bleed', vanish: tool('heart')?.liked === 'vanish', reveal: tool('heart')?.liked === 'reveal', fillin: tool('heart')?.liked === 'fillin', drain: tool('heart')?.liked === 'drain', censor: tool('heart')?.liked === 'censor', water: tool('heart')?.liked === 'water', stripes: tool('heart')?.liked === 'stripes' }" :style="iconStyle('heart', likeTarget?.liked)"/>
-          <Heart v-else :class="{ liked: likeTarget?.liked }"/>
+          <i v-else-if="tool('heart')" :key="tool('heart')?.scribbleFrames || ['bleed', 'vanish', 'reveal', 'water', 'stripes', 'fillin', 'drain', 'censor'].includes(tool('heart')?.liked ?? '') ? 'ink' : `${scene?.id}-${heartLiked}`" class="icon" :class="{ scribble: tool('heart')?.scribbleFrames, anim: tool('heart')?.frames, tint: heartLiked && tool('heart')?.liked === 'tint', bleed: tool('heart')?.liked === 'bleed', vanish: tool('heart')?.liked === 'vanish', reveal: tool('heart')?.liked === 'reveal', fillin: tool('heart')?.liked === 'fillin', drain: tool('heart')?.liked === 'drain', censor: tool('heart')?.liked === 'censor', water: tool('heart')?.liked === 'water', stripes: tool('heart')?.liked === 'stripes' }" :style="iconStyle('heart', heartLiked)"/>
+          <Heart v-else :class="{ liked: heartLiked }"/>
         </button>
         <button aria-label="投稿歌曲" title="投稿歌曲：上传一首歌和它的卡片、特效，审核通过后上线" :style="geometry && toolStyle('plus')" @click="openSubmit">
           <i v-if="tool('plus')" class="icon" :class="{ anim: tool('plus')?.frames }" :style="iconStyle('plus')"/><Plus v-else/>

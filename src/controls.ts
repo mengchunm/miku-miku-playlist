@@ -107,9 +107,15 @@ export const TIMES: Record<number, TimeStyle> = {
 const userControlUrls = new Map<number, Record<string, string>>()
 export function registerControls(id: number, urls: Record<string, string>) { userControlUrls.set(id, urls) }
 
+// Scenes whose heart is drawn liked in the original video (checked frame by frame against
+// the 'liked' effects). While the MV plays, the heart shows the video's state; the
+// listener's own likes are unchanged.
+export const MV_LIKED = new Set([4, 5, 8, 15, 19, 21, 30, 32, 34, 35, 36, 38])
+
 export function controlFile(id: number, name: string) {
   const user = userControlUrls.get(id)
   if (user) return user[name] ?? ''
+  if (name === 'heart-kokoro.svg') return asset('controls/27-heart-kokoro.svg')
   // Absolute: these URLs also go into CSS custom properties (url(...) in --on, --fill …), which a
   // built stylesheet would otherwise resolve against /assets/ instead of the page.
   return new URL(asset(`controls/${String(id).padStart(2, '0')}-${name}.webp`), document.baseURI).href

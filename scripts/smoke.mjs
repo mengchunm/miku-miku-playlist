@@ -151,6 +151,13 @@ try {
     const actions = await page.evaluate(() => Object.keys(window.mediaActions).filter(action => window.mediaActions[action]))
     assert.deepEqual(actions.sort(), ['nexttrack', 'pause', 'play', 'previoustrack', 'seekbackward', 'seekforward', 'seekto'])
 
+    // MV must not depend on a separate HTTP round trip per icon. All four
+    // transport/slider images and the CSS heart come from the same decoded pack.
+    await page.waitForFunction(() => {
+      const icons = document.querySelectorAll('.transport img, .progress .knob')
+      return icons.length === 4 && [...icons].every(img => img.src.startsWith('blob:') && img.complete && img.naturalWidth)
+        && getComputedStyle(document.querySelector('.like .icon')).backgroundImage.includes('blob:')
+    })
     // MV mode: the scene follows the audio clock, one scene per second.
     await button('播放').click()
     await page.waitForFunction(() => document.querySelector('audio').currentTime > .35)

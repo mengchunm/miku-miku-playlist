@@ -25,14 +25,23 @@ function pump() {
     images.set(url, img) // kept referenced: the decoded image stays warm
     active++
     const done = () => { active--; pump() }
-    img.onload = img.onerror = done
+    img.onload = done
+    img.onerror = () => { images.delete(url); done() }
     img.src = url
   }
 }
 
 /** Loads images; `urgent` ones (the current scene's icons) go first and ignore `busy`. */
 export function preloadImages(urls: string[], urgent = false) {
-  const fresh = urls.filter(url => !images.has(url) && !urgentQueue.includes(url) && !backgroundQueue.includes(url))
+  const paths = [...new Set(urls)]
+  if (urgent) {
+    // A seek can make a queued background image the current icon.
+    for (const url of paths) {
+      const i = backgroundQueue.indexOf(url)
+      if (i >= 0) backgroundQueue.splice(i, 1)
+    }
+  }
+  const fresh = paths.filter(url => !images.has(url) && !urgentQueue.includes(url) && !backgroundQueue.includes(url))
   if (urgent) urgentQueue.unshift(...fresh)
   else backgroundQueue.push(...fresh)
   pump()
