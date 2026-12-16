@@ -25,7 +25,7 @@ try {
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   // A first visit opens in songs mode, with the lyrics column on desktop.
   {
-    const fresh = await browser.newContext({ viewport: { width: 1360, height: 850 } })
+    const fresh = await browser.newContext({ viewport: { width: 1360, height: 850 }, serviceWorkers: 'block' })
     // Submitted songs come from the submission server (scripts/submit_test.mjs covers them).
     await fresh.route(/\/u\/catalog\.json/, route => route.fulfill({ json: { songs: [] } }))
     const page = await fresh.newPage()
@@ -48,7 +48,9 @@ try {
     await fresh.close()
   }
   for (const mobile of [false, true]) {
+    // The routes below mock songs, lyrics and audio; a service worker would answer first.
     const context = await browser.newContext({
+      serviceWorkers: 'block',
       viewport: mobile ? { width: 390, height: 844 } : { width: 1360, height: 850 },
       hasTouch: mobile,
     })
