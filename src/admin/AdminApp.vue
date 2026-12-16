@@ -79,6 +79,7 @@ onUnmounted(() => { stopLayoutSync(); stopTitleSync() })
   <div class="admin">
     <section class="controls">
       <h1>布局管理</h1>
+      <p class="note"><a href="review.html">投稿审核 →</a></p>
       <p class="note">全局布局，所有场景共用，保存在本机 localStorage（<code>{{ layoutKey }}</code>）。已打开的播放器会立即生效。</p>
       <label v-for="[key, title, min, max] in layoutFields" :key="key" class="field">
         <span>{{ title }}</span><output>{{ layout[key] }}{{ key === 'x' || key === 'y' ? '' : key === 'cardSize' ? '% 窗口高度' : '%' }}</output>

@@ -26,6 +26,8 @@ try {
   // A first visit opens in songs mode, with the lyrics column on desktop.
   {
     const fresh = await browser.newContext({ viewport: { width: 1360, height: 850 } })
+    // Submitted songs come from the submission server (scripts/submit_test.mjs covers them).
+    await fresh.route(/\/u\/catalog\.json/, route => route.fulfill({ json: { songs: [] } }))
     const page = await fresh.newPage()
     await page.goto(url)
     await page.locator('main[data-mode="songs"]').waitFor()
@@ -53,6 +55,7 @@ try {
     context.setDefaultTimeout(8000)
     // Songs mode must not depend on the personal audio in public/music.
     await context.route(/\/music\/[^/]+\.(mp3|m4a)(\?|$)/, serveStandIn)
+    await context.route(/\/u\/catalog\.json/, route => route.fulfill({ json: { songs: [] } }))
     // Fixture: scene 25 has no audio, whatever public/songs.json says, to cover skipping.
     await context.route(/\/songs\.json(\?|$)/, async route => {
       const songs = await (await route.fetch()).json()

@@ -17,9 +17,13 @@ export interface Scene {
   box: [number, number, number, number]
   cols: number
   rows: number
+  /** Submitted songs (src/usersongs.ts): their own image URLs instead of scenes/NN*.webp. */
+  urls?: { card: string, thumb: string, loop?: string }
 }
 export const holdFrame = (scene: Scene) => scene.hold ?? 29
-export const sceneFile = (scene: Scene, suffix = scene.atlasSuffix ?? '') => asset(`scenes/${String(scene.id).padStart(2, '0')}${suffix}.webp`)
+export const sceneFile = (scene: Scene, suffix = scene.atlasSuffix ?? '') => scene.urls
+  ? (suffix.endsWith('thumb') ? scene.urls.thumb : suffix === '-loop' ? scene.urls.loop ?? scene.urls.card : scene.urls.card)
+  : asset(`scenes/${String(scene.id).padStart(2, '0')}${suffix}.webp`)
 export async function loadScenes(): Promise<Scene[]> {
   const response = await fetch(asset('scenes/manifest.json'))
   if (!response.ok) throw new Error(`manifest ${response.status}`)
@@ -111,6 +115,7 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
       const key = sceneFile(scene)
       const resource = cache.get(key)?.resource
       if (!resource) return false
+      frame = Math.max(0, Math.min(frame, scene.cols * scene.rows - 1))
       if (force || shown?.id !== key || shown.frame !== frame) {
         backend.paint(resource, scene, frame, geometry(scene, layout))
         shown = { id: key, frame }

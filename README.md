@@ -2,9 +2,9 @@
 
 Vue 3、TypeScript 和 PixiJS 8 制作的音乐播放器，有两种模式：MV 模式按原视频的 39 个场景（每秒一个）播放完整的 39 秒 MV；歌单模式为每个场景播放对应的整首歌。使用 Node.js 22.12 或更高版本，仓库中的 `public/` 已包含 MV 模式所需素材；歌单模式的音频在 `public/music/`，来源见“场景歌曲”。
 
-在线演示：https://miku.oqwqo.com
+在线演示：https://miku.oqwqo.com　·　仓库：https://github.com/mengchunm/miku-miku-playlist　·　[投稿规范](docs/SUBMIT.md)　·　[投稿接口](docs/API.md)　·　[部署](deploy/README.md)
 
-> **版权说明**：代码以 MIT 许可证开源（见 `LICENSE`）。`public/scenes`、`public/controls`、`public/playlist.m4a` 截取自 YouTube 视频 *mikumikuplaylist v3.9*（yOs73nkU_mM），各歌曲、PV、歌词与翻译的版权归原作者所有，不在 MIT 许可范围内，仅供学习交流；如有侵权请提 issue，会尽快删除。本仓库为私有仓库，包含歌曲音频（`public/music`）和歌词（`public/lyrics`），请勿公开；如需重新获取，用 `scripts/fetch_songs.py`、`scripts/fetch_lyrics.py`。
+> **版权说明**：代码以 MIT 许可证开源（见 `LICENSE`）。`public/scenes`、`public/controls`、`public/playlist.m4a` 截取自 YouTube 视频 *mikumikuplaylist v3.9*（yOs73nkU_mM），各歌曲、PV、歌词与翻译的版权归原作者所有，不在 MIT 许可范围内，仅供学习交流；如有侵权请提 issue，会尽快删除。仓库包含歌曲音频（`public/music`）和歌词（`public/lyrics`），可以用 `scripts/fetch_songs.py`、`scripts/fetch_lyrics.py` 重新获取。
 
 ## 本地运行
 

@@ -103,7 +103,13 @@ export const TIMES: Record<number, TimeStyle> = {
   38: { color: '#22e7ff', hideEnd: true, glow: true },
 }
 
+// Submitted songs register their control images by name (src/usersongs.ts).
+const userControlUrls = new Map<number, Record<string, string>>()
+export function registerControls(id: number, urls: Record<string, string>) { userControlUrls.set(id, urls) }
+
 export function controlFile(id: number, name: string) {
+  const user = userControlUrls.get(id)
+  if (user) return user[name] ?? ''
   // Absolute: these URLs also go into CSS custom properties (url(...) in --on, --fill …), which a
   // built stylesheet would otherwise resolve against /assets/ instead of the page.
   return new URL(asset(`controls/${String(id).padStart(2, '0')}-${name}.webp`), document.baseURI).href

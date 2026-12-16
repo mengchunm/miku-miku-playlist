@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, ChevronsLeft, EllipsisVertical, Eye, EyeOff, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
+import { ChevronDown, ChevronsLeft, Code, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, type Scene, type Stage } from './stage'
 import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
 import { bufferedAhead, keepWarm, preloadImages, setBusy, warmAudio, whenIdle } from './preload'
 import { asset } from './assets'
-import { TIMES, controlFile, cq, loadControls, type Box, type ControlManifest, type ToolName } from './controls'
+import { TIMES, controlFile, cq, loadControls, registerControls, type Box, type ControlManifest, type ToolName } from './controls'
+import { fileUrl, loadUserCatalog, userControls, userScene, USER_ID_BASE, type UserEntry } from './usersongs'
 
 const audio = ref<HTMLAudioElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -76,9 +77,12 @@ const mode = ref<Mode>(stored(modeKey) === 'mv' ? 'mv' : 'songs')
 // `src` is null for songs whose audio was not downloaded. `scene` is the scene
 // shown while the track plays in songs mode.
 // `title` is the Japanese name; `titleZh` the Chinese one, shown when admin.html sets 日文 + 中文.
-interface Track { key: string, title: string, titleZh?: string, artist: string, src: string | null, scene: number, duration?: number, lyrics?: string | null, lyricOffset?: number, liked: boolean }
+// `credits` (submitted songs): the 作曲 / 演唱 rows above the lyrics, given by the package.
+interface Track { key: string, title: string, titleZh?: string, artist: string, src: string | null, scene: number, duration?: number, lyrics?: string | null, lyricOffset?: number, liked: boolean, credits?: [string, string][] }
 // One entry of public/songs.json, written by scripts/fetch_songs.py; `lyrics` by scripts/fetch_lyrics.py.
 interface SongEntry { scene: number, title: string, title_ja?: string, title_zh?: string, artist: string, duration: number, file: string | null, lyrics?: string | null, lyric_offset?: number }
+// The project on GitHub (MIT), linked from the settings sheet and the submit page.
+const REPO = 'https://github.com/mengchunm/miku-miku-playlist'
 const mvTrack = reactive<Track>({ key: 'mv', title: 'Miku Miku Playlist v3.9', artist: '', src: asset('playlist.m4a'), scene: 0, liked: false })
 const catalog = reactive<Track[]>([])
 const titleLang = ref(readTitleLang())
@@ -152,6 +156,27 @@ async function loadSongs() {
   catalog.push(...list.map(song => ({ key: `song-${song.scene}`, title: song.title_ja || song.title, titleZh: song.title_zh, artist: song.artist,
     src: song.file && asset(song.file), scene: song.scene, duration: song.duration,
     lyrics: song.lyrics && asset(song.lyrics), lyricOffset: song.lyric_offset ?? 0, liked: likedScenes.has(song.scene) })))
+  if (!embed) for (const entry of await loadUserCatalog()) addUserSong(entry)
+}
+// A submitted song (src/usersongs.ts): its scene, controls and time style join the player's
+// tables under its own id, and it is listed after the video's songs. Returns its track.
+function addUserSong(entry: UserEntry) {
+  const scene = userScene(entry), skin = userControls(entry), song = entry.song
+  extraScenes.value = [...extraScenes.value.filter(s => s.id !== entry.id), scene]
+  if (skin) {
+    registerControls(entry.id, skin.urls)
+    controlSet.value = { ...controlSet.value, [entry.id]: skin.geometry }
+  }
+  if (song.time) TIMES[entry.id] = song.time
+  const credits: [string, string][] = [['作曲', song.composer.join(' / ')]]
+  if (song.singer?.length) credits.push(['演唱', song.singer.join(' / ')])
+  const item: Track = { key: `user-${entry.id}`, title: song.title, titleZh: song.title_zh, artist: [...song.composer, ...song.singer ?? []].join(', '),
+    src: fileUrl(entry, entry.files.audio), scene: entry.id, duration: entry.duration, lyrics: entry.files.lyrics ? fileUrl(entry, entry.files.lyrics) : null,
+    lyricOffset: song.lyric_offset ?? 0, liked: likedScenes.has(entry.id), credits }
+  const at = catalog.findIndex(t => t.scene === entry.id)
+  if (at >= 0) catalog.splice(at, 1, item)
+  else catalog.push(item)
+  return item
 }
 
 // Synced lyrics (public/lyrics/NN.json), songs mode only: a column right of the
@@ -186,6 +211,7 @@ const SINGERS = ['初音ミク', '鏡音リン', '巡音ルカ', 'GUMI', 'ARuFa'
 const lyricHead = computed<LyricHead | undefined>(() => {
   const item = track.value
   if (!item || item === mvTrack) return
+  if (item.credits) return { title: item.title, zh: item.titleZh && item.titleZh !== item.title ? item.titleZh : undefined, rows: item.credits }
   const names = item.artist.split(',').map(name => name.trim()).filter(Boolean)
   const rows: [string, string][] = []
   const makers = names.filter(name => !SINGERS.includes(name)), singers = names.filter(name => SINGERS.includes(name))
@@ -228,14 +254,18 @@ function seekLyric(line: LyricLine) { seekTo(line.t + (track.value.lyricOffset ?
 // original video). A locked scene loops its 30 frames regardless of time.
 // Songs mode shows the current song's scene (songScene).
 const scenes = ref<Scene[]>([])
+// Scenes of submitted songs (ids from USER_ID_BASE): songs mode only, never in the MV.
+const extraScenes = ref<Scene[]>([])
+function sceneById(id: number) { return id >= USER_ID_BASE ? extraScenes.value.find(s => s.id === id) : scenes.value[id] }
 const locked = ref(false), lockedIndex = ref(0), songScene = ref(0)
+// The MV second (songs mode: the song's scene when it is one of the video's).
 const index = computed(() => {
   const last = Math.max(0, scenes.value.length - 1)
-  if (mode.value === 'songs') return Math.min(songScene.value, last)
+  if (mode.value === 'songs') return songScene.value >= USER_ID_BASE ? 0 : Math.min(songScene.value, last)
   if (locked.value) return Math.min(lockedIndex.value, last)
   return Math.min(last, Math.max(0, Math.floor(time.value)))
 })
-const scene = computed<Scene | undefined>(() => scenes.value[index.value])
+const scene = computed<Scene | undefined>(() => (mode.value === 'songs' && sceneById(songScene.value)) || scenes.value[index.value])
 // Progress bar and buttons cut out of the video for each scene (src/controls.ts,
 // scripts/build_controls.py). Without the manifest the plain controls are shown.
 const controlSet = ref<ControlManifest>({})
@@ -408,18 +438,18 @@ function prefetch() {
   // mode: the scenes of the next and previous songs in play order.
   const ahead = mode.value === 'mv'
     ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
-    : [upcomingTrack(), neighbor(-1, true)].map(item => item && list[item.scene]).filter((s): s is Scene => !!s)
+    : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
   const upcoming = ahead.map(next => next.likedAtlas && songOf(next.id)?.liked ? likedArt(next) : next)
   preloadControls(ahead.map(s => s.id))
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
-  if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? list[index.value] : likedArt(current))
+  if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? scene.value! : likedArt(current))
   renderer.want(current, upcoming)
 }
 // Control images (buttons, icons, progress bar) of the current scene first, then the
 // upcoming ones; all of them once the page is idle.
 function sceneFiles(id: number) {
-  return (controlSet.value[id]?.files ?? []).map(name => asset(`controls/${name}`))
+  return (controlSet.value[id]?.files ?? []).map(name => /^(https?|blob):/.test(name) ? name : asset(`controls/${name}`))
 }
 function preloadControls(ids: number[]) { preloadImages(ids.flatMap(sceneFiles)) }
 watch([() => scene.value?.id, controlSet], ([id]) => { if (id !== undefined) preloadImages(sceneFiles(id), true) })
@@ -717,7 +747,7 @@ function setMode(next: Mode) {
 function addTracks() {
   const list = Array.from(files.value!.files || [])
   if (!list.length) return
-  const first = imported.length, at = index.value
+  const first = imported.length, at = scene.value?.id ?? index.value
   for (const file of list) {
     imported.push({ key: `local-${imported.length}`, title: file.name, artist: '', src: URL.createObjectURL(file), scene: at, liked: false })
   }
@@ -796,10 +826,26 @@ function durationChanged() {
 
 // admin.html picks the preview scene: songs mode shows it, MV mode locks it.
 function previewScene(e: MessageEvent) {
+  if (e.origin === location.origin && e.data?.previewSong) return previewSong(e.data.previewSong as UserEntry)
   const i = e.data?.previewScene
   if (e.origin !== location.origin || !Number.isInteger(i) || i < 0) return
   if (mode.value === 'songs') showScene(i, false)
   else { lockedIndex.value = i; locked.value = true }
+}
+// submit.html / review.html preview a package (blob: or review URLs) in songs mode, paused.
+// A preview sent before the player has its scenes and songs waits for them.
+let playerReady = false, waitingPreview: UserEntry | undefined
+function previewSong(entry: UserEntry) {
+  if (!playerReady) { waitingPreview = entry; return }
+  if (mode.value !== 'songs') { mode.value = 'songs' }
+  const item = addUserSong(entry)
+  load(item, false)
+}
+// The + on the card: the submit page, in a new tab so the music keeps playing.
+function openSubmit() {
+  panel.value = ''
+  if (embed) return
+  window.open(new URL('submit.html', document.baseURI).href, '_blank', 'noopener')
 }
 function toggleFocus() {
   panel.value = ''
@@ -883,6 +929,8 @@ onMounted(async () => {
       message('歌单加载失败，已切换到 MV 模式')
     }
   }
+  playerReady = true
+  if (waitingPreview) previewSong(waitingPreview)
   try {
     const stage = await createStage(canvas.value!, ready => {
       if (ready.id !== scene.value?.id) return
@@ -938,7 +986,7 @@ onUnmounted(() => {
         <template v-if="mode === 'songs'">
           <li v-for="item in queue" :key="item.key">
             <button class="item" :class="{ missing: !item.src }" :aria-current="item === track" :title="item.src ? undefined : '没有音频，只切换画面'" @click="pick(item)">
-              <img v-if="scenes[item.scene]" :src="thumb(scenes[item.scene], item.liked)" alt="" :style="{ background: scenes[item.scene].bg }">
+              <img v-if="sceneById(item.scene)" :src="thumb(sceneById(item.scene)!, item.liked)" alt="" :style="{ background: sceneById(item.scene)!.bg }">
               <span class="name"><span class="title" :title="item.title"><i>{{ item.title }}</i></span><em v-if="zh(item)" class="zh">{{ zh(item) }}</em><small v-if="item.artist">{{ item.artist }}</small></span>
               <Heart v-if="item.liked" class="liked"/><span v-if="item.duration" class="length">{{ stamp(item.duration) }}</span>
             </button>
@@ -995,7 +1043,7 @@ onUnmounted(() => {
           <i v-else-if="tool('heart')" :key="tool('heart')?.scribbleFrames || ['bleed', 'vanish', 'reveal', 'water', 'stripes', 'fillin', 'drain', 'censor'].includes(tool('heart')?.liked ?? '') ? 'ink' : `${scene?.id}-${likeTarget?.liked}`" class="icon" :class="{ scribble: tool('heart')?.scribbleFrames, anim: tool('heart')?.frames, tint: likeTarget?.liked && tool('heart')?.liked === 'tint', bleed: tool('heart')?.liked === 'bleed', vanish: tool('heart')?.liked === 'vanish', reveal: tool('heart')?.liked === 'reveal', fillin: tool('heart')?.liked === 'fillin', drain: tool('heart')?.liked === 'drain', censor: tool('heart')?.liked === 'censor', water: tool('heart')?.liked === 'water', stripes: tool('heart')?.liked === 'stripes' }" :style="iconStyle('heart', likeTarget?.liked)"/>
           <Heart v-else :class="{ liked: likeTarget?.liked }"/>
         </button>
-        <button aria-label="添加本地音乐" title="添加本地音乐" :style="geometry && toolStyle('plus')" @click="files?.click()">
+        <button aria-label="投稿歌曲" title="投稿歌曲：上传一首歌和它的卡片、特效，审核通过后上线" :style="geometry && toolStyle('plus')" @click="openSubmit">
           <i v-if="tool('plus')" class="icon" :class="{ anim: tool('plus')?.frames }" :style="iconStyle('plus')"/><Plus v-else/>
         </button>
       </div>
@@ -1051,12 +1099,15 @@ onUnmounted(() => {
           <button v-for="value in lyricModes" :key="value" role="radio" :aria-checked="lyricMode === value" @click="lyricMode = value">{{ lyricLabels[value] }}</button>
         </div>
       </section>
+      <button class="option" aria-label="添加本地音乐" @click="panel = ''; files?.click()"><FolderOpen/>添加本地音乐</button>
       <button class="option" :aria-pressed="clean" @click="clean = !clean">
         <Eye v-if="clean"/><EyeOff v-else/>{{ clean ? '显示界面' : '隐藏界面' }}
       </button>
       <button v-if="canFullscreen" class="option" :aria-pressed="fullscreen" @click="toggleFullscreen">
         <Minimize v-if="fullscreen"/><Maximize v-else/>{{ fullscreen ? '退出全屏' : '全屏' }}
       </button>
+      <button class="option" @click="openSubmit"><Plus/>投稿歌曲</button>
+      <a class="option" :href="REPO" target="_blank" rel="noopener"><Code/>开源仓库</a>
     </aside>
     </Transition>
 
