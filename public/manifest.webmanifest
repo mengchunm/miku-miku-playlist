@@ -1,0 +1,17 @@
+{
+  "name": "Miku Miku Playlist",
+  "short_name": "Miku Playlist",
+  "description": "mikumikuplaylist v3.9 的 39 个场景：MV / 歌单模式、同步歌词、每首歌专属的点赞特效",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fcfcfc",
+  "theme_color": "#fcfcfc",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

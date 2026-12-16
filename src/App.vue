@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, ChevronsLeft, Code, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
+import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { createStage, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
@@ -8,6 +8,7 @@ import Hibikase from './Hibikase.vue'
 import { bufferedAhead, keepWarm, preloadImages, setBusy, warmAudio, whenIdle } from './preload'
 import { hasPack, hasSkin, warmSkins } from './mvSkins'
 import { asset } from './assets'
+import { canPrompt, ios, promptInstall, standalone } from './install'
 import { MV_LIKED, TIMES, controlFile, cq, loadControls, registerControls, type Box, type ControlManifest, type ToolName } from './controls'
 import { fileUrl, loadUserCatalog, userControls, userScene, USER_ID_BASE, type UserEntry } from './usersongs'
 
@@ -438,8 +439,36 @@ function showScene(i: number, animated: boolean) {
 
 // Phones keep fewer decoded atlases (each is tens of MB once decoded).
 const coarse = matchMedia('(pointer: coarse)').matches
+// Sound first: after picking a song, the new scene's atlas (about 1 MB) waits until the
+// audio plays (at most 3 s); on a slow link both together kept the audio silent for seconds.
+let soundFirst = false, soundTimer = 0
+function soundStarted() {
+  if (!soundFirst) return
+  soundFirst = false
+  clearTimeout(soundTimer)
+  prefetch()
+}
+// The play button pulses while the audio is loading (it shows what was asked for, pause).
+// Audio that makes no progress for 9 s is requested again (at most twice per song).
+const buffering = ref(false)
+let stallTimer = 0, retries = 0
+function waitingAudio() {
+  const a = audio.value!
+  buffering.value = !a.paused
+  clearTimeout(stallTimer)
+  if (a.paused) return
+  const at = a.currentTime
+  stallTimer = window.setTimeout(() => {
+    if (a.paused || a.readyState >= 3 || a.currentTime !== at || retries >= 2) return
+    retries++
+    a.load()
+    if (at > 0) a.currentTime = at
+    play()
+  }, 9000)
+}
 function prefetch() {
   const list = scenes.value
+  if (renderer && soundFirst) return
   // Before the stage exists (PixiJS still loading), the first atlas already downloads.
   if (!renderer && scene.value) return preloadImages([sceneFile(activeArt.value ?? scene.value)], true)
   if (!renderer || !list.length) return
@@ -667,6 +696,9 @@ function scheduleWarm() {
   }, 2000)
 }
 function started() {
+  buffering.value = false
+  clearTimeout(stallTimer)
+  soundStarted()
   // Background loading resumes a moment after the sound starts.
   setTimeout(() => setBusy(false), 1500)
   scheduleWarm()
@@ -680,13 +712,20 @@ function started() {
   }
 }
 function paused() {
+  buffering.value = false
+  clearTimeout(stallTimer)
   saveResume()
   playing.value = false
   cancelAnimationFrame(raf)
   setPlaybackState('paused')
 }
 function play() {
-  audio.value!.play().catch(error => { if (error.name !== 'AbortError') message('无法播放，请检查音频格式') })
+  audio.value!.play().catch(error => {
+    if (error.name === 'AbortError') return
+    // Not started (e.g. the browser wants a tap): show the play button, so one tap plays.
+    paused()
+    message(error.name === 'NotAllowedError' ? '点播放键继续' : '无法播放，请检查音频格式')
+  })
 }
 function toggle() { if (audio.value!.paused) play(); else audio.value!.pause() }
 // Seeking keeps the play/pause state; time and lyrics update at once.
@@ -710,6 +749,13 @@ function load(next: Track, autoplay: boolean) {
   // image loading waits until it can play.
   keepWarm(next.src)
   setBusy(true)
+  retries = 0
+  buffering.value = autoplay
+  if (autoplay && renderer) {
+    soundFirst = true
+    clearTimeout(soundTimer)
+    soundTimer = window.setTimeout(soundStarted, 3000)
+  }
   audio.value!.src = next.src
   panel.value = ''
   if (mode.value === 'songs') showScene(next.scene, autoplay)
@@ -883,6 +929,19 @@ function toggleFocus() {
   if (focus.value && !roomy.value) sidebarOpen.value = false
 }
 watch(mode, value => { if (value !== 'songs') focus.value = false })
+// 添加到主屏幕: the browser's prompt where there is one, otherwise the steps (iOS Safari).
+const installHelp = ref(false)
+async function install() {
+  if (await promptInstall()) panel.value = ''
+  else {
+    installHelp.value = !installHelp.value
+    if (installHelp.value) requestAnimationFrame(() => document.querySelector('.install-help')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+  }
+}
+watch(panel, value => { if (!value) installHelp.value = false })
+// The page colour also tints the browser bar (Android, Safari) and the home-screen app.
+const themeMeta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]')
+watch(() => theme.value.paper, paper => { if (themeMeta && !embed) themeMeta.content = paper }, { immediate: true })
 function togglePanel(name: typeof panel.value) { panel.value = panel.value === name ? '' : name }
 // Fullscreen of the whole page. Safari before 16.4 only has the webkit-prefixed API;
 // an embedding page or app may refuse it, then the browser's own shortcut is suggested.
@@ -991,7 +1050,7 @@ onUnmounted(() => {
   <main :style="{ '--paper': theme.paper, '--ink': theme.ink, '--read': readable, '--buttons': layout.controls / 100, '--card': `${layout.cardSize}dvh` }"
     :class="{ focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
     :data-character-scale="layout.character" @pointerdown.self="panel = ''">
-    <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false)" @pause="paused"
+    <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @pause="paused"
       @ended="ended" @durationchange="durationChanged" @timeupdate="sync" @seeked="sync(); updatePosition()" />
     <input ref="files" hidden type="file" multiple accept="audio/*" @change="addTracks">
 
@@ -1093,12 +1152,12 @@ onUnmounted(() => {
       </button>
       <div v-if="geometry && scene" class="transport skinned">
         <button :aria-label="sceneSteps ? '上一场景' : '上一首'" :style="buttonStyle(geometry.buttons.prev)" @click="step(-1)"><img :src="skinFile(scene.id, 'prev')" alt=""></button>
-        <button class="play" :aria-label="playing ? '暂停' : '播放'" :style="buttonStyle(geometry.buttons[playing ? 'pause' : 'play'])" @click="toggle"><img :src="skinFile(scene.id, playing ? 'pause' : 'play')" alt=""></button>
+        <button class="play" :class="{ buffering }" :aria-label="playing ? '暂停' : '播放'" :style="buttonStyle(geometry.buttons[playing ? 'pause' : 'play'])" @click="toggle"><img :src="skinFile(scene.id, playing ? 'pause' : 'play')" alt=""></button>
         <button :aria-label="sceneSteps ? '下一场景' : '下一首'" :style="buttonStyle(geometry.buttons.next)" @click="step(1)"><img :src="skinFile(scene.id, 'next')" alt=""></button>
       </div>
       <div v-else class="transport row">
         <button :aria-label="sceneSteps ? '上一场景' : '上一首'" @click="step(-1)"><svg viewBox="0 0 32 32"><path d="M3 6h3v9L17 7v8L29 7v18l-12-8v8L6 17v9H3z"/></svg></button>
-        <button class="play" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><Pause v-if="playing"/><Play v-else/></button>
+        <button class="play" :class="{ buffering }" :aria-label="playing ? '暂停' : '播放'" @click="toggle"><Pause v-if="playing"/><Play v-else/></button>
         <button :aria-label="sceneSteps ? '下一场景' : '下一首'" @click="step(1)"><svg viewBox="0 0 32 32"><path d="M29 6h-3v9L15 7v8L3 7v18l12-8v8l11-8v9h3z"/></svg></button>
       </div>
     </section>
@@ -1131,6 +1190,17 @@ onUnmounted(() => {
       <button v-if="canFullscreen" class="option" :aria-pressed="fullscreen" @click="toggleFullscreen">
         <Minimize v-if="fullscreen"/><Maximize v-else/>{{ fullscreen ? '退出全屏' : '全屏' }}
       </button>
+      <button v-if="!standalone && !embed" class="option" :aria-expanded="installHelp" @click="install"><SquarePlus/>添加到主屏幕</button>
+      <div v-if="installHelp" class="install-help" role="note">
+        <template v-if="ios">
+          <p>1. 点 Safari 的分享按钮 <Share class="inline"/>（底部或地址栏旁）</p>
+          <p>2. 在列表里选「添加到主屏幕」</p>
+          <p>3. 点「添加」，之后从桌面图标打开，全屏播放</p>
+        </template>
+        <template v-else-if="canPrompt === false">
+          <p>在浏览器菜单里选「安装应用」或「添加到主屏幕」（Chrome、Edge）；Mac 上的 Safari 用「文件 → 添加到程序坞」。</p>
+        </template>
+      </div>
       <button class="option" @click="openSubmit"><Plus/>投稿歌曲</button>
       <a class="option" :href="REPO" target="_blank" rel="noopener"><Code/>开源仓库</a>
     </aside>

@@ -234,6 +234,9 @@ main:not(.side-open) .playlist { transform: translateX(calc(-100% - var(--edge))
 .tools.skinned .like[aria-pressed=true] .icon.anim { animation: sprite 1s steps(var(--frames), jump-none) infinite, pop .35s ease-out }
 @keyframes sprite { to { background-position-x: 100%; mask-position: 100% 0; -webkit-mask-position: 100% 0 } }
 @keyframes pop { 40% { scale: 1.22 } }
+/* The audio is still loading. */
+.transport .play.buffering img, .transport .play.buffering svg { animation: buffering 1.1s ease-in-out infinite }
+@keyframes buffering { 50% { opacity: .35 } }
 /* One vertical sheet per control. The cover frame drives all of them. */
 .bar i.motion-line { background-size: 100% var(--sheet); background-position-y: var(--cell) }
 .player img[src*="-loop.webp"] { object-fit: cover; object-position: 50% var(--cell) }
@@ -317,6 +320,9 @@ main.clean .playlist, main.clean .scrim, main.clean .list-catcher, main.clean .l
 .option { width: 100%; border-radius: 10px; gap: 9px; font-size: 14px; min-height: 40px; justify-content: flex-start; padding: 9px; text-align: left }
 .sheet .option { margin-top: 10px; background: var(--soft) }
 a.option { color: inherit; text-decoration: none; box-sizing: border-box }
+.install-help { margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--soft); font-size: 13px; line-height: 1.6 }
+.install-help p { margin: 2px 0 }
+.install-help .inline { display: inline-block; width: 15px; height: 15px; vertical-align: -2px }
 .option svg { width: 18px; height: 18px }
 .notice { position: absolute; z-index: 10; left: 50%; bottom: 7%; transform: translateX(-50%); background: #16191bed; color: white; font-size: 13px; padding: 10px 16px; border-radius: 20px; white-space: nowrap }
 @media(hover:hover) {
