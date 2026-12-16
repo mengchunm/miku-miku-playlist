@@ -449,9 +449,11 @@ function soundStarted() {
   prefetch()
 }
 // The play button pulses while the audio is loading (it shows what was asked for, pause).
-// Audio that makes no progress for 9 s is requested again (at most twice per song).
+// Audio that receives no data for 9 s is requested again (at most twice per song); a slow
+// but moving download is left alone (each 'progress' event restarts the wait).
 const buffering = ref(false)
 let stallTimer = 0, retries = 0
+function audioProgress() { if (buffering.value) waitingAudio() }
 function waitingAudio() {
   const a = audio.value!
   buffering.value = !a.paused
@@ -1050,7 +1052,7 @@ onUnmounted(() => {
   <main :style="{ '--paper': theme.paper, '--ink': theme.ink, '--read': readable, '--buttons': layout.controls / 100, '--card': `${layout.cardSize}dvh` }"
     :class="{ focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
     :data-character-scale="layout.character" @pointerdown.self="panel = ''">
-    <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @pause="paused"
+    <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @progress="audioProgress" @pause="paused"
       @ended="ended" @durationchange="durationChanged" @timeupdate="sync" @seeked="sync(); updatePosition()" />
     <input ref="files" hidden type="file" multiple accept="audio/*" @change="addTracks">
 
