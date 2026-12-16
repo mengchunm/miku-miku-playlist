@@ -17,7 +17,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, statfsSync } from 'node:fs'
-import { cp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
@@ -362,7 +362,9 @@ async function admin(req: IncomingMessage, res: ServerResponse, parts: string[])
   if (!meta) return fail(res, 404, '没有这个投稿')
   if (!action && method === 'GET') {
     const { code: _code, client: _client, ...rest } = meta
-    return send(res, 200, { submission: rest, entry: meta.status === 'pending' || meta.status === 'approved' ? entry(meta, `api/admin/files/${id}/`) : undefined })
+    // Pending files are behind the login; approved ones are public under /u/.
+    const base = meta.status === 'pending' ? `api/admin/files/${id}/` : meta.status === 'approved' && meta.published ? `u/${meta.published.split('|')[1]}/` : ''
+    return send(res, 200, { submission: rest, entry: base ? entry(meta, base) : undefined })
   }
   if (!action && method === 'PATCH') {
     if (meta.status !== 'pending') return fail(res, 409, '只能修改待审核的投稿')
@@ -383,7 +385,8 @@ async function admin(req: IncomingMessage, res: ServerResponse, parts: string[])
   if (action === 'approve') {
     if (meta.status !== 'pending') return fail(res, 409, '只能通过待审核的投稿')
     const folder = `${id}-${token(6).replace(/[-_]/g, 'x')}`
-    await cp(filesDir(id), join(PUBLIC, folder), { recursive: true })
+    // Moved, not copied: an approved song is stored once, in the public folder.
+    await rename(filesDir(id), join(PUBLIC, folder))
     Object.assign(meta, { status: 'approved', updated: now(), published: `${now()}|${folder}`, reason: why || undefined })
     await writeJson(metaPath(id), meta)
     await publishCatalog()

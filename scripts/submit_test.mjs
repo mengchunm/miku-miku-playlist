@@ -6,7 +6,7 @@
 // unpublishing takes it away again. Needs Google Chrome and ffprobe.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -85,6 +85,9 @@ try {
   page.once('dialog', d => d.accept())
   await page.getByRole('button', { name: '通过并上线' }).click()
   await page.locator('.detail .status[data-status=approved]').waitFor()
+  // Approval moves the files to the public folder: one copy on disk.
+  assert.equal(existsSync(join(data, 'submissions/1001/files')), false)
+  await reviewFrame.locator('main[data-scene="1001"] .transport.skinned img[src*="/u/1001-"]').first().waitFor()
   // The setup link works once.
   const again = await fetch(`${url}api/admin/setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: setup, password: 'another password!' }) })
   assert.equal(again.status, 403)
