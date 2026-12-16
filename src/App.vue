@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
+import { createFader } from './fade'
 import { createStage, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onTitleLangChange, readLayout, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
@@ -20,7 +21,7 @@ const audio = ref<HTMLAudioElement>()
 const canvas = ref<HTMLCanvasElement>()
 const files = ref<HTMLInputElement>()
 const listBox = ref<HTMLElement>()
-const panel = ref<'more' | ''>('')
+const panel = ref<'more' | 'share' | ''>('')
 // 专注歌词 (top-left button, songs mode): desktop shrinks the card to the side and makes
 // the lyrics column the main area; phones open the full-screen lyrics.
 const focus = ref(false), loaded = ref(false)
@@ -295,7 +296,7 @@ const timeStyle = computed(() => (scene.value && TIMES[scene.value.id]) || {})
 const ART_TOP = 6.5 * 1.56
 const at = (px: number) => `calc(${ART_TOP}cqw + ${cq(px)})`
 const progressStyle = computed(() => {
-  const style: Record<string, string | number> = { width: `${layout.progress}%`, '--frac': Math.min(1, time.value / (duration.value || 1)) }
+  const style: Record<string, string | number> = { width: `${layout.progress}%` }
   const g = geometry.value
   if (!g) return style
   const k = g.knob
@@ -751,8 +752,31 @@ function toggleLock() {
   if (!locked.value) lockedIndex.value = index.value
   locked.value = !locked.value
 }
-function sync() {
-  time.value = audio.value!.currentTime
+// The progress bar is painted every frame straight on the element; the
+// reactive time (which re-renders the player) only moves as often as
+// something needs it: each MV frame (30/s), otherwise every 0.1 s.
+const progressEl = ref<HTMLElement>(), rangeEl = ref<HTMLInputElement>()
+let scrubbing = false
+function paintProgress(t: number) {
+  const frac = Math.min(1, Math.max(0, t / (duration.value || 1)))
+  progressEl.value?.style.setProperty('--frac', String(frac))
+  if (rangeEl.value && !scrubbing) rangeEl.value.value = String(t)
+}
+watch([time, duration, progressEl], () => { if (!scrubbing) paintProgress(audio.value?.currentTime ?? time.value) }, { flush: 'post' })
+// WebKit's currentTime advances in coarse steps; between steps the bar is
+// carried forward by the elapsed time (never more than 0.25 s ahead).
+let clockT = -1, clockAt = 0
+function smoothTime(a: HTMLAudioElement) {
+  const t = a.currentTime, now = performance.now()
+  if (t !== clockT || a.paused) { clockT = t; clockAt = now; return t }
+  return t + Math.min(.25, (now - clockAt) / 1000) * a.playbackRate
+}
+function sync(force = false) {
+  const a = audio.value!, t = a.currentTime
+  if (scrubbing) return
+  paintProgress(force ? t : smoothTime(a))
+  const q = mode.value === 'mv' ? 30 : 10
+  if (force || Math.floor(t * q) !== Math.floor(time.value * q)) time.value = t
   if (Date.now() - savedAt > 2000) saveResume()
 }
 // Resume after a reload: mode, track and position (miku-resume). Imported local
@@ -808,15 +832,18 @@ function started() {
   setTimeout(() => setBusy(false), 1500)
   scheduleWarm()
   playing.value = true
+  // A seek while a pause fades out also fires 'playing': not a new start.
+  if (!pausing) fader?.fadeIn()
   cancelAnimationFrame(raf)
   tick()
   setPlaybackState('playing')
-  if (introOnPlay) {
+  if (introOnPlay && !pausing) {
     introOnPlay = false
     if (mode.value === 'songs') replay()
   }
 }
 function paused() {
+  pausing = false
   buffering.value = false
   clearTimeout(stallTimer)
   saveResume()
@@ -824,7 +851,14 @@ function paused() {
   cancelAnimationFrame(raf)
   setPlaybackState('paused')
 }
+let fader: ReturnType<typeof createFader> | undefined
+function fade() { return fader ??= createFader(audio.value!) }
+// Set while a pause fades out; a tap on play then cancels it.
+let pausing = false
 function play() {
+  pausing = false
+  fade().prepare()
+  fade().beforePlay()
   audio.value!.play().catch(error => {
     if (error.name === 'AbortError') return
     // Not started (e.g. the browser wants a tap): show the play button, so one tap plays.
@@ -836,23 +870,42 @@ function play() {
 // Stalls, track ends and song changes do not; showScene resets the flag.
 function pause() {
   if (mode.value === 'songs') introOnPlay = true
-  audio.value!.pause()
+  pausing = true
+  fade().prepare()
+  void fade().pause()
 }
-function toggle() { if (audio.value!.paused) play(); else pause() }
+function toggle() { if (audio.value!.paused || pausing) play(); else pause() }
 // Seeking keeps the play/pause state; time and lyrics update at once.
 function seekTo(t: number) {
   const a = audio.value!
   a.currentTime = Math.max(0, Number.isFinite(a.duration) ? Math.min(a.duration, t) : t)
-  sync()
+  sync(true)
   updatePosition()
 }
-function seek(e: Event) { seekTo(Number((e.target as HTMLInputElement).value)) }
+// Dragging only moves the bar and the clock; the audio seeks once, on release.
+let scrubRaf = 0, scrubTo = 0
+function scrub(e: Event) {
+  scrubbing = true
+  scrubTo = Number((e.target as HTMLInputElement).value)
+  const frac = Math.min(1, scrubTo / (duration.value || 1))
+  progressEl.value?.style.setProperty('--frac', String(frac))
+  if (!scrubRaf) scrubRaf = requestAnimationFrame(() => { scrubRaf = 0; if (scrubbing) time.value = scrubTo })
+}
+function endScrub() {
+  if (!scrubbing) return
+  scrubbing = false
+  cancelAnimationFrame(scrubRaf)
+  scrubRaf = 0
+  seekTo(scrubTo)
+}
 function stamp(t: number) { return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` }
 function load(next: Track, autoplay: boolean) {
   if (!next.src) return
   // Returning from local audio restores the MV timeline without a lock button.
   if (next === mvTrack && !embed) locked.value = false
   track.value = next
+  pausing = false
+  fader?.reset()
   time.value = 0
   duration.value = next.duration ?? 0
   loadLyrics(next.lyrics)
@@ -1037,7 +1090,9 @@ function previewSong(entry: UserEntry) {
   const item = addUserSong(entry)
   load(item, false)
 }
-// The + on the card: the submit page, in a new tab so the music keeps playing.
+// The + on the card: a small sheet with the repository and the ways to contribute.
+function openShare() { togglePanel('share') }
+// The submit page, in a new tab so the music keeps playing.
 function openSubmit() {
   panel.value = ''
   if (embed) return
@@ -1067,7 +1122,18 @@ async function install() {
 watch(panel, value => { if (!value) installHelp.value = false })
 // The page colour also tints the browser bar (Android, Safari) and the home-screen app.
 const themeMeta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]')
-watch(() => theme.value.paper, paper => { if (themeMeta && !embed) themeMeta.content = paper }, { immediate: true })
+// iOS home-screen apps colour the status bar from this meta; a fresh element
+// makes WebKit pick up the change. The page behind it gets the same paper.
+let themeTag = themeMeta
+watch(() => theme.value.paper, paper => {
+  if (embed) return
+  document.documentElement.style.backgroundColor = paper
+  if (!themeTag || themeTag.content === paper) return
+  const next = themeTag.cloneNode() as HTMLMetaElement
+  next.content = paper
+  themeTag.replaceWith(next)
+  themeTag = next
+}, { immediate: true })
 function togglePanel(name: typeof panel.value) { panel.value = panel.value === name ? '' : name }
 // Fullscreen of the whole page. Safari before 16.4 only has the webkit-prefixed API;
 // an embedding page or app may refuse it, then the browser's own shortcut is suggested.
@@ -1177,7 +1243,7 @@ onUnmounted(() => {
     :class="{ 'petal-replay': petalReplay && mode === 'songs' && scene?.id === 16, focus: focus && lyricsColumn, wide, roomy, 'side-open': sidebarOpen && !clean, 'lyrics-open': lyricsColumn, clean }" :data-mode="mode" :data-scene="scene?.id" :data-frame="frame" :data-loop="looping && !!loopScene"
     :data-character-scale="layout.character" @pointerdown.self="panel = ''">
     <audio ref="audio" preload="metadata" :loop="repeat" @playing="started" @loadedmetadata="audio?.paused && setBusy(false)" @error="setBusy(false); buffering = false; soundStarted()" @waiting="waitingAudio" @stalled="waitingAudio" @progress="audioProgress" @pause="paused"
-      @ended="ended" @durationchange="durationChanged" @timeupdate="sync" @seeked="sync(); updatePosition()" />
+      @ended="ended" @durationchange="durationChanged" @timeupdate="sync()" @seeked="sync(true); updatePosition()" />
     <input ref="files" hidden type="file" multiple accept="audio/*" @change="addTracks">
 
 
@@ -1269,11 +1335,11 @@ onUnmounted(() => {
           </svg>
           <Heart v-else-if="!scene?.sleeve" :class="{ liked: heartLiked }"/>
         </button>
-        <button aria-label="投稿歌曲" title="投稿歌曲：上传一首歌和它的卡片、特效，审核通过后上线" :style="geometry && toolStyle('plus')" @click="openSubmit">
+        <button aria-label="投稿歌曲" title="投稿歌曲：上传一首歌和它的卡片、特效，审核通过后上线" :style="geometry && toolStyle('plus')" :aria-expanded="panel === 'share'" @click="openShare">
           <i v-if="tool('plus')" class="icon" :class="{ anim: tool('plus')?.frames }" :style="iconStyle('plus')"/><Plus v-else/>
         </button>
       </div>
-      <div class="progress" :class="{ skinned: geometry, bold: timeStyle.bold, italic: timeStyle.italic, glow: timeStyle.glow, blur: timeStyle.blur, 'hide-end': timeStyle.hideEnd }" :style="progressStyle">
+      <div ref="progressEl" class="progress" :class="{ skinned: geometry, bold: timeStyle.bold, italic: timeStyle.italic, glow: timeStyle.glow, blur: timeStyle.blur, 'hide-end': timeStyle.hideEnd }" :style="progressStyle">
         <div v-if="geometry && scene" class="bar" aria-hidden="true">
           <i v-if="offsets" class="motion-line" :style="{ backgroundImage: `url(${skinFile(scene.id, 'line')})` }"/>
           <i v-else-if="scene.id === 30" class="pencil-line" :style="{ backgroundImage: `url(${controlFile(scene.id, 'rest')})` }"/>
@@ -1282,7 +1348,7 @@ onUnmounted(() => {
           <i v-if="!offsets && scene.id !== 30" class="done" :style="{ backgroundImage: `url(${controlFile(scene.id, 'done')})` }"/>
           <img class="knob" :src="skinFile(scene.id, 'knob')" alt="">
         </div>
-        <input type="range" min="0" :max="duration || 1" step="0.01" :value="time" aria-label="播放进度" @input="seek">
+        <input ref="rangeEl" type="range" min="0" :max="duration || 1" step="0.01" aria-label="播放进度" @input="scrub" @change="endScrub" @pointerup="endScrub" @pointercancel="endScrub" @blur="endScrub">
         <div class="times"><span>{{ stamp(time) }}</span><span>{{ stamp(duration) }}</span></div>
       </div>
       <button v-if="!wide && showLyrics && lyrics.length && !clean" class="lyric" aria-label="展开歌词" title="展开歌词" :data-line="lyric ? lyricIndex : -1" @click="lyricsOpen = true; panel = ''">
@@ -1311,7 +1377,19 @@ onUnmounted(() => {
     </section>
 
     <Transition name="fade">
-    <aside v-if="panel" class="sheet" aria-label="播放设置">
+    <aside v-if="panel === 'share'" class="sheet share" role="dialog" aria-label="参与项目">
+      <div class="heading"><b>参与项目</b><button aria-label="关闭" @click="panel = ''"><X/></button></div>
+      <section class="group">
+        <h3>开源地址</h3>
+        <a class="option" :href="REPO" target="_blank" rel="noopener"><Code/><span class="label"><b>GitHub 仓库</b><small>{{ REPO.replace('https://', '') }}</small></span></a>
+      </section>
+      <section class="group">
+        <h3>上传方式</h3>
+        <button class="option" @click="openSubmit"><Plus/><span class="label"><b>在线投稿</b><small>上传歌曲、卡片和特效，审核通过后上线</small></span></button>
+        <a class="option" :href="REPO + '/blob/main/docs/SUBMIT.md'" target="_blank" rel="noopener"><FolderOpen/><span class="label"><b>投稿说明</b><small>资源包格式与制作方法</small></span></a>
+      </section>
+    </aside>
+    <aside v-else-if="panel" class="sheet" aria-label="播放设置">
       <div class="heading"><b>设置</b><button aria-label="关闭" @click="panel = ''"><X/></button></div>
       <section class="group">
         <h3>播放模式</h3>

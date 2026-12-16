@@ -162,7 +162,7 @@ try {
     await button('播放').click()
     await page.waitForFunction(() => document.querySelector('audio').currentTime > .35)
     assert.equal(await page.evaluate(() => navigator.mediaSession.playbackState), 'playing')
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     await page.waitForFunction(() => navigator.mediaSession.playbackState === 'paused')
     assert.equal(await page.evaluate(() => window.positionState.duration > 38 && window.positionState.position > .35), true)
     await mediaAction('seekto', { seekTime: 3.5 })
@@ -199,7 +199,7 @@ try {
     assert.doesNotMatch(await playlist.textContent(), /场景\s*\d+/)
     await button('播放').click()
     await page.waitForFunction(() => document.querySelector('audio').currentTime > 7.2)
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     await sceneIs(Math.floor(await audioTime()))
 
     // The playlist button collapses the sidebar (persisted on desktop) or opens the phone drawer.
@@ -313,7 +313,7 @@ try {
 
     // Pausing, seeking and a layout change from another document keep the hold frame.
     await watchFrames()
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     await slider('播放进度').click()
     const layoutEvent = value => page.evaluate(value => window.dispatchEvent(new StorageEvent('storage', { key: 'miku-layout-v2', newValue: value })), value)
     await layoutEvent('{"character": 90}')
@@ -357,7 +357,7 @@ try {
     await lyricShows('first line')
     // With lyric_offset 1, 'second line' (t = 2) shows from about 2.85 s of audio.
     await lyricShows('second line')
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     // The single line hides 10 s after the last line starts (t = 2 + offset 1 + 10); the column keeps it.
     await page.locator('audio').evaluate(a => { a.currentTime = 13.5 })
     await button('播放').click()
@@ -366,11 +366,11 @@ try {
       await page.waitForFunction(() => document.querySelector('audio').currentTime > 13.6)
       assert.equal(await currentLine.innerText(), 'second line\n第二行')
     }
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     await page.locator('audio').evaluate(a => { a.currentTime = 3.2 })
     await button('播放').click()
     await lyricShows('second line')
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     if (mobile) {
       assert.equal(await page.locator('.lyric .tr').textContent(), '第二行')
       // The single line opens the full-screen lyrics; clicking a line seeks and keeps the pause.
@@ -432,7 +432,7 @@ try {
     await canvas.waitFor()
     await page.locator('main[data-loop="true"]').waitFor()
     const playIcon = page.locator('.transport.skinned .play img')
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     await page.locator('.play img[src*="25-play-loop.webp"]').waitFor()
     await page.locator('.progress input').fill('10')
     await button('播放').click()
@@ -562,7 +562,7 @@ try {
     await button('MV 模式').click()
     assert.equal(await page.locator('main').getAttribute('data-mode'), 'mv')
     assert.match(await audioSrc(), /\/playlist\.m4a(\?|$)/)
-    await button('暂停').click()
+    await button('暂停').click(); await page.waitForFunction(() => document.querySelector('audio').paused) // the pause fades out first
     // In MV mode the heart likes the song of the scene on screen.
     const mvScene = await sceneId()
     await button('喜欢').click()
