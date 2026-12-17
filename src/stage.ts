@@ -66,19 +66,51 @@ type AtlasImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap
 // One download per atlas: the first one starts before the renderer exists
 // (App.vue prefetch) and the renderer picks the same response up.
 const atlasDownloads = new Map<string, Promise<Blob>>()
+// Atlases downloaded in full (in the HTTP cache from then on): they can be decoded
+// without taking bandwidth from the sound.
+const downloaded = new Set<string>()
+export const atlasDownloaded = (url: string) => downloaded.has(url)
 export function fetchAtlas(url: string) {
   let download = atlasDownloads.get(url)
   if (!download) {
     download = fetch(url).then(response => {
       if (!response.ok) throw new Error(`atlas ${response.status}`)
       return response.blob()
-    })
+    }).then(blob => { downloaded.add(url); return blob })
     atlasDownloads.set(url, download)
     // Not picked up (e.g. the song changed): let it go after a while.
     const forget = () => setTimeout(() => { if (atlasDownloads.get(url) === download) atlasDownloads.delete(url) }, 30000)
     download.then(forget, () => atlasDownloads.delete(url))
   }
   return download
+}
+
+// One shared decoding worker (src/decodeWorker.ts); null where workers or their
+// createImageBitmap are missing, then decoding falls back to the main thread.
+let decoder: Worker | null | undefined
+let decodeId = 0
+const decoding = new Map<number, (bitmap?: ImageBitmap) => void>()
+function decodeInWorker(blob: Blob): Promise<ImageBitmap | undefined> {
+  if (decoder === undefined) {
+    try {
+      decoder = new Worker(new URL('./decodeWorker.ts', import.meta.url), { type: 'module' })
+      decoder.onmessage = (event: MessageEvent<{ id: number, bitmap?: ImageBitmap }>) => {
+        decoding.get(event.data.id)?.(event.data.bitmap)
+        decoding.delete(event.data.id)
+      }
+      decoder.onerror = () => {
+        decoder = null
+        for (const done of decoding.values()) done()
+        decoding.clear()
+      }
+    } catch { decoder = null }
+  }
+  if (!decoder) return Promise.resolve(undefined)
+  const id = ++decodeId
+  return new Promise(resolve => {
+    decoding.set(id, resolve)
+    decoder!.postMessage({ id, blob })
+  })
 }
 
 async function loadAtlas(scene: Scene): Promise<AtlasImage> {
@@ -90,7 +122,7 @@ async function loadAtlas(scene: Scene): Promise<AtlasImage> {
       try {
         const blob = await fetchAtlas(url)
         atlasDownloads.delete(url)
-        return await createImageBitmap(blob)
+        return await decodeInWorker(blob) ?? await createImageBitmap(blob)
       } catch { /* fall back to <img> */ }
     }
     const image = new Image()

@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
 import { createFader } from './fade'
-import { createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
+import { atlasDownloaded, createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
@@ -544,9 +544,25 @@ function waitingAudio() {
     play()
   }, 9000)
 }
+// The atlas files a scene's art is drawn from (千本桜's sleeve variant composites two).
+const artFiles = (art: Scene) => art.atlasSuffix === '-sleeve' ? [sceneFile(art), sceneFile(art, '')] : [sceneFile(art)]
+// The art a song shows when switched to (its liked / sleeve variant).
+function songArt(next: Scene) {
+  const liked = songOf(next.id)?.liked
+  if (next.sleeve && !liked) return plainSleeve(next)
+  return next.likedAtlas && liked ? likedArt(next) : next
+}
 function prefetch() {
   const list = scenes.value
-  if (renderer && soundFirst) return
+  if (renderer && soundFirst) {
+    // Already downloaded (see the download-ahead below): decode it now, it takes
+    // no bandwidth from the sound, so the swing starts right after the tap.
+    const art = activeArt.value ?? scene.value
+    if (art && artFiles(art).every(atlasDownloaded)) renderer.want(art, [])
+    // Its art on screen: the next songs may start downloading too.
+    if (loaded.value) downloadAhead()
+    return
+  }
   // Before the stage exists (PixiJS still loading), the first atlas already downloads.
   if (!renderer && scene.value) {
     const art = activeArt.value ?? scene.value
@@ -562,22 +578,31 @@ function prefetch() {
   const ahead = mode.value === 'mv'
     ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
     : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  const upcoming = ahead.map(next => {
-    if (mode.value !== 'songs') return next
-    const liked = songOf(next.id)?.liked
-    if (next.sleeve && !liked) return plainSleeve(next)
-    return next.likedAtlas && liked ? likedArt(next) : next
-  })
-  // Until a song's intro has played, the other songs wait: their atlases
-  // (download, decode, upload) landed in the intro's last frames and made
-  // phones stutter. settleIntro() calls prefetch() again.
-  if (introBusy || (mode.value === 'songs' && !loaded.value)) upcoming.length = 0
-  else if (mode.value !== 'mv') preloadControls(ahead.map(s => s.id))
+  const upcoming = mode.value === 'songs' ? ahead.map(songArt) : ahead
+  if (mode.value === 'songs' && loaded.value) downloadAhead()
+  // While the current art loads, nothing else is decoded. During an intro only the
+  // next song is (off the main thread, see stage.ts decodeInWorker; its cells are
+  // uploaded after the intro), so 下一首 right after a switch finds it ready.
+  // settleIntro() calls prefetch() again for the rest.
+  if (mode.value === 'songs' && !loaded.value) upcoming.length = 0
+  else if (introBusy) upcoming.length = mode.value === 'songs' ? 1 : 0
   if (loopScene.value) upcoming.unshift(loopScene.value)
   const current = activeArt.value ?? list[index.value]
   if (current.sleeve) upcoming.unshift(current.atlasSuffix ? scene.value! : plainSleeve(current))
   if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? scene.value! : likedArt(current))
   renderer.want(current, upcoming)
+}
+// Songs mode, once this song's art is on screen: download the atlases (and control
+// images) of the next two and the previous songs right away, even during the intro
+// and before the sound starts. A network fetch has no main-thread cost, so the next
+// song's swing can start on the tap instead of after a download.
+function downloadAhead() {
+  const next = upcomingTrack(), second = order.value === 'shuffle' ? undefined : neighbor(2, true)
+  const songs = [next, second, neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
+  for (const art of songs.map(songArt)) artFiles(art).forEach(url => void fetchAtlas(url).catch(() => {}))
+  preloadControls(songs.map(s => s.id))
+  // The card shown while an atlas decodes (rarely seen now).
+  preloadImages(songs.filter(s => !s.urls).map(s => sceneFile(songArt(s), `${songArt(s).atlasSuffix ?? ''}-first`)))
 }
 // Control images (buttons, icons, progress bar) of the current scene first, then the
 // upcoming ones; all of them once the page is idle.
@@ -693,7 +718,8 @@ function thumb(s: Scene, liked?: boolean) {
   return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')
 }
 // A song that loads without its intro playing (paused): the other songs may load now.
-watch(loaded, ready => { if (ready && !introBusy && intro !== 'waiting') setTimeout(prefetch, 250) })
+// Also when the intro starts: the next songs' atlases begin downloading (see prefetch).
+watch(loaded, ready => { if (ready) setTimeout(prefetch, 250) })
 watch([activeArt, mode], ([current], [previous]) => {
   if (current?.id !== previous?.id) loaded.value = false
   prefetch()
@@ -885,9 +911,9 @@ function scheduleWarm(first = true) {
     const a = audio.value
     if (!a || a.paused) return
     const ahead = bufferedAhead(a)
-    if (ahead >= 15 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
+    if (ahead >= 8 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
     else scheduleWarm(false)
-  }, first ? 600 : 1500)
+  }, first ? 600 : 1000)
 }
 function started() {
   buffering.value = false
