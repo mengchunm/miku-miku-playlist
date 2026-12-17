@@ -9,12 +9,15 @@
 //   submission API (/api/) and submitted songs (/u/).
 const PAGES = 'miku-pages-v1'
 const FILES = 'miku-files-v1'
-const MAX_FILES = 220 // atlases are 1–5 MB; about the playlist's worth plus controls
+const MAX_FILES = 220
+// Hundreds of small controls must not evict the 39 main animation sheets.
+const ATLASES = 'miku-atlases-v1'
+const mainAtlas = url => /\/scenes\/\d{2}\.webp$/.test(url.pathname) && url.searchParams.has('v')
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    for (const name of await caches.keys()) if (name !== PAGES && name !== FILES) await caches.delete(name)
+    for (const name of await caches.keys()) if (name.startsWith('miku-') && ![PAGES, FILES, ATLASES].includes(name)) await caches.delete(name)
     await self.clients.claim()
   })())
 })
@@ -37,12 +40,18 @@ async function prune() {
 }
 
 async function fromCacheFirst(event) {
-  const cache = await caches.open(FILES)
+  const url = new URL(event.request.url)
+  const atlas = mainAtlas(url)
+  const cache = await caches.open(atlas ? ATLASES : FILES)
   const hit = await cache.match(event.request)
   if (hit) return hit
   const response = await fetch(event.request)
   if (response.ok && response.status === 200 && response.type === 'basic') {
-    event.waitUntil(cache.put(event.request, response.clone()).then(prune).catch(() => {}))
+    event.waitUntil(cache.put(event.request, response.clone()).then(async () => {
+      if (!atlas) return prune()
+      const versions = await cache.keys(event.request, { ignoreSearch: true })
+      for (const old of versions.slice(0, -1)) await cache.delete(old)
+    }).catch(() => {}))
   }
   return response
 }

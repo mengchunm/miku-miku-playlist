@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -119,11 +120,31 @@ function submitGuide(): Plugin {
   }
 }
 
+// Precompress only immutable JS/CSS. A stale sidecar for a mutable manifest
+// could otherwise mask a newer release during an incremental deployment.
+function compressedAssets(): Plugin {
+  return {
+    name: 'compressed-assets',
+    apply: 'build',
+    enforce: 'post',
+    writeBundle(options, bundle) {
+      if (!options.dir) return
+      for (const file of Object.keys(bundle)) {
+        if (!/^assets\/.+\.(js|css)$/.test(file)) continue
+        // Vite rewrites imports late in generateBundle. Use the final bytes.
+        const path = join(options.dir, file)
+        const input = readFileSync(path)
+        if (input.length >= 1024) writeFileSync(`${path}.gz`, gzipSync(input, { level: 9 }))
+      }
+    },
+  }
+}
+
 // Pages: the player (index.html), the layout admin (admin.html), song submission
 // (submit.html) and its review (review.html), relative to the project root.
 const api = `http://127.0.0.1:${process.env.MIKU_PORT || 8787}`
 export default defineConfig({
-  plugins: [vue(), assetVersions(), mvSkins(), submitGuide(), firstPreloads()], base: './',
+  plugins: [vue(), assetVersions(), mvSkins(), submitGuide(), firstPreloads(), compressedAssets()], base: './',
   // /api and /u go to the submission server (server/server.ts, MIKU_DEV=1) in development and tests.
   server: { proxy: { '/api': api, '/u/': api } },
   preview: { proxy: { '/api': api, '/u/': api } },

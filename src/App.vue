@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
+import { ChevronDown, ChevronsLeft, Code, Download, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
+import { createAtlasWarmer, limitedLink } from './atlasWarmer'
 import { createFader } from './fade'
 import { atlasRequested, createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
@@ -128,7 +129,11 @@ const likedScenes = new Set<number>((() => {
   try { const v = JSON.parse(stored(likedKey) || '[]'); return Array.isArray(v) ? v.filter(Number.isInteger) : [] } catch { return [] }
 })())
 watch(() => catalog.filter(item => item.liked).map(item => item.scene).join(','), list => {
-  if (catalog.length) store(likedKey, JSON.stringify(list ? list.split(',').map(Number) : []))
+  if (!catalog.length) return
+  const ids = list ? list.split(',').map(Number) : []
+  // Submitted tracks can still be loading, or unavailable offline.
+  for (const id of likedScenes) if (id >= USER_ID_BASE && !songOf(id)) ids.push(id)
+  store(likedKey, JSON.stringify(ids))
 })
 const likedTracks = computed(() => [...catalog, ...imported].filter(item => item.liked && item.src))
 // Set by the 已点赞的歌曲 entry: previous / next / auto-advance stay within the liked
@@ -165,16 +170,22 @@ function upcomingTrack(): Track | undefined {
   }
   return neighbor(1, true)
 }
-async function loadSongs() {
+async function loadSongs(resumeUser: boolean) {
   const response = await fetch(asset('songs.json'))
   if (!response.ok) throw new Error(`songs ${response.status}`)
-  // Submitted songs (u/catalog.json) are fetched alongside, not after songs.json.
-  const users = embed ? Promise.resolve([]) : loadUserCatalog()
   const list: SongEntry[] = await response.json()
   catalog.push(...list.map(song => ({ key: `song-${song.scene}`, title: song.title_ja || song.title, titleZh: song.title_zh, artist: song.artist,
     src: song.file && asset(song.file), scene: song.scene, duration: song.duration,
     lyrics: song.lyrics && asset(song.lyrics), lyricOffset: song.lyric_offset ?? 0, liked: likedScenes.has(song.scene) })))
-  for (const entry of await users) addUserSong(entry)
+  if (embed) return
+  // Only restoring a submission needs the optional catalogue on the startup path.
+  const users = loadUserCatalog().then(entries => {
+    if (disposed) return
+    for (const entry of entries) {
+      try { addUserSong(entry) } catch { /* one malformed submission must not block the built-in list */ }
+    }
+  })
+  if (resumeUser) await users
 }
 // A submitted song (src/usersongs.ts): its scene, controls and time style join the player's
 // tables under its own id, and it is listed after the video's songs. Returns its track.
@@ -473,8 +484,7 @@ function replay(from = 0, petals = false) {
   songFrame.value = from
   introRaf = requestAnimationFrame(animate)
 }
-// True from an intro's first frame until it rests (or its loop starts):
-// meanwhile only the scene on screen loads (see prefetch).
+// Keep background GPU uploads out of the current intro.
 let introBusy = false
 function settleIntro() {
   if (!introBusy) return
@@ -561,65 +571,69 @@ function songArt(next: Scene) {
   if (next.sleeve && !liked) return plainSleeve(next)
   return next.likedAtlas && liked ? likedArt(next) : next
 }
+// The renderer owns the next download. Only once it has decoded do we
+// speculate further, so the previous song never competes with the next one.
+let nextReady = false
+const warmer = createAtlasWarmer(() => {
+  const a = audio.value
+  return !!a && mode.value === 'songs' && nextReady && !introBusy && !soundFirst && !buffering.value
+    && (a.paused || bufferedAhead(a) >= 15 || a.currentTime + bufferedAhead(a) >= a.duration - 1)
+})
+const { enabled: cachingArt, complete: artCached, pausedForNetwork } = warmer
+const cacheLabel = computed(() => {
+  if (artCached.value) return '主动画已缓存'
+  if (!cachingArt.value) return '缓存主动画（约 33 MB）'
+  return pausedForNetwork.value ? '等待网络 · 点按取消' : '暂停缓存主动画'
+})
 function prefetch() {
   const list = scenes.value
-  if (renderer && soundFirst) {
-    // Downloaded or downloading (see downloadAhead): take it up now, it adds nothing
-    // to the sound's bandwidth, so the swing starts on the tap (or as soon as it lands).
-    const art = activeArt.value ?? scene.value
-    if (art && artFiles(art).every(atlasRequested)) renderer.want(art, [])
-    // Its art on screen: the next songs may start downloading too.
-    if (loaded.value) downloadAhead()
-    return
-  }
-  // Before the stage exists (PixiJS still loading), the first atlas already downloads.
-  if (!renderer && scene.value) {
-    const art = activeArt.value ?? scene.value
-    const urls = [sceneFile(art)]
-    if (art.atlasSuffix === '-sleeve') urls.push(sceneFile(art, ''))
-    // The same download the renderer will decode (stage.ts fetchAtlas).
+  const art = activeArt.value ?? scene.value
+  if (!art || !list.length || disposed) return
+  nextReady = false
+  if (!renderer) {
+    const urls = artFiles(art)
     if (typeof createImageBitmap === 'function') { urls.forEach(url => void fetchAtlas(url).catch(() => {})); return }
     return preloadImages(urls, true)
   }
-  if (!renderer || !list.length) return
-  // MV mode changes scene every second: keep more of the next seconds loaded. Songs
-  // mode: the scenes of the next and previous songs in play order.
-  const ahead = mode.value === 'mv'
-    ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length])
-    : [upcomingTrack(), neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  const upcoming = mode.value === 'songs' ? ahead.map(songArt) : ahead
-  if (mode.value === 'songs' && loaded.value) downloadAhead()
-  // While the current art loads, nothing else is decoded. During an intro only the
-  // next song is (off the main thread, see stage.ts decodeInWorker; its cells are
-  // uploaded after the intro), so 下一首 right after a switch finds it ready.
-  // settleIntro() calls prefetch() again for the rest.
-  if (mode.value === 'songs' && !loaded.value) upcoming.length = 0
-  else if (introBusy) upcoming.length = mode.value === 'songs' ? 1 : 0
+  if (soundFirst && !loaded.value && !artFiles(art).every(url => atlasRequested(url) || warmer.cached(url))) return
+  const mv = mode.value === 'mv'
+  const next = !mv && loaded.value && !document.hidden ? upcomingTrack() : undefined
+  const nextScene = next && sceneById(next.scene)
+  const upcoming = mv ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length]) : []
+  if (nextScene) preloadControls([nextScene.id])
   if (loopScene.value) upcoming.unshift(loopScene.value)
-  const current = activeArt.value ?? list[index.value]
-  if (current.sleeve) upcoming.unshift(current.atlasSuffix ? scene.value! : plainSleeve(current))
-  if (current.likedAtlas) upcoming.unshift(current.atlasSuffix ? scene.value! : likedArt(current))
-  renderer.want(current, upcoming)
-}
-// Songs mode, once this song's art is on screen: download the atlases (and control
-// images) of the next two and the previous songs right away, even during the intro
-// and before the sound starts. A network fetch has no main-thread cost, so the next
-// song's swing can start on the tap instead of after a download.
-function downloadAhead() {
-  const second = order.value === 'shuffle' ? undefined : neighbor(2, true)
-  const songs = [upcomingTrack(), second, neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  if (!songs.length) return
-  // The next song first, on its own: shared three ways a slow link took three times
-  // as long to make the very next tap ready. The other two follow.
-  const files = (song: Scene) => artFiles(songArt(song))
-  const fetchAll = (song: Scene) => Promise.allSettled(files(song).map(fetchAtlas))
-  const [next, ...others] = songs
-  preloadControls([next.id])
-  void fetchAll(next).then(() => {
-    others.forEach(fetchAll)
-    preloadControls(others.map(s => s.id))
+  if (art.sleeve) upcoming.unshift(art.atlasSuffix ? scene.value! : plainSleeve(art))
+  if (art.likedAtlas) upcoming.unshift(art.atlasSuffix ? scene.value! : likedArt(art))
+  void renderer.want(art, upcoming, nextScene && songArt(nextScene)).then(async ready => {
+    if (!ready || mv || disposed || document.hidden || !loaded.value || soundFirst) return
+    nextReady = true
+    // The second track needs only its compressed bytes. Start them even
+    // during the current intro so a quick double skip can reuse the response.
+    if (!next || limitedLink()) return
+    if (next.lyrics && next.scene < USER_ID_BASE) warmLyrics(next.lyrics)
+    if (order.value === 'shuffle') return
+    const second = neighbor(1, true, 2)
+    if (!second || second === track.value || second === next) return
+    const more = sceneById(second.scene)
+    if (!more) return
+    preloadControls([more.id])
+    const urls = artFiles(songArt(more)).filter(url => !atlasRequested(url))
+    await Promise.allSettled(urls.map(url => fetchAtlas(url, 'ahead')))
   })
 }
+const warmedLyrics = new Set<string>()
+function warmLyrics(url: string) {
+  if (warmedLyrics.has(url)) return
+  warmedLyrics.add(url)
+  void fetch(url, { priority: 'low' }).then(response => {
+    if (!response.ok) warmedLyrics.delete(url)
+    return response.arrayBuffer()
+  }).catch(() => warmedLyrics.delete(url))
+}
+function resumePrefetch() { if (!document.hidden) prefetch() }
+watch([order, likedOnly, () => catalog.length, () => likedOnly.value && likedTracks.value.length], () => {
+  if (renderer && mode.value === 'songs') prefetch()
+})
 // Control images (buttons, icons, progress bar) of the current scene first, then the
 // upcoming ones; all of them once the page is idle.
 function sceneFiles(id: number) {
@@ -733,9 +747,9 @@ function thumb(s: Scene, liked?: boolean) {
   if (s.sleeve && !liked) return sceneFile(s, '-sleeve-thumb')
   return sceneFile(s, s.likedAtlas && liked ? '-liked-thumb' : '-thumb')
 }
-// A song that loads without its intro playing (paused): the other songs may load now.
-// Also when the intro starts: the next songs' atlases begin downloading (see prefetch).
-watch(loaded, ready => { if (ready) setTimeout(prefetch, 250) })
+// Start the first speculative download as soon as the current art is visible.
+// The worker decodes off-thread and GPU uploads still wait for the intro.
+watch(loaded, ready => { if (ready && mode.value === 'songs') prefetch() }, { flush: 'post' })
 watch([activeArt, mode], ([current], [previous]) => {
   if (current?.id !== previous?.id) loaded.value = false
   prefetch()
@@ -917,17 +931,14 @@ function tick() {
 }
 let warmTimer = 0
 // Once the current song has a lead (or is fully loaded), buffer the start of the
-// next one so switching starts at once; before that it would only compete for
-// bandwidth. 15 s of lead covers fetching the next 30 s (~1.2 MB) even at the
-// ~0.5 MB/s measured on a slow link; checked soon after a start so a quick
-// second skip is warm too (40 s / every 2 s left it cold for several seconds).
+// next one. A slow connection gets a larger safety margin.
 function scheduleWarm(first = true) {
   clearTimeout(warmTimer)
   warmTimer = window.setTimeout(() => {
     const a = audio.value
     if (!a || a.paused) return
     const ahead = bufferedAhead(a)
-    if (ahead >= 8 || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
+    if (ahead >= (limitedLink() ? 20 : 8) || a.currentTime + ahead >= a.duration - 1) warmAudio(upcomingTrack()?.src)
     else scheduleWarm(false)
   }, first ? 600 : 1000)
 }
@@ -1040,8 +1051,8 @@ function load(next: Track, autoplay: boolean) {
   if (autoplay) play()
   saveResume()
 }
-// The playable track `delta` steps away in the queue, skipping songs without audio.
-function neighbor(delta: number, wrap: boolean) {
+// Walk in direction `delta`, counting only playable tracks.
+function neighbor(delta: number, wrap: boolean, steps = 1) {
   const list = playOrder.value, n = list.length
   let at = list.indexOf(track.value)
   // The current track is not in the list (e.g. un-liked while playing the liked
@@ -1056,7 +1067,7 @@ function neighbor(delta: number, wrap: boolean) {
     const i = at + delta * k
     if (!wrap && (i < 0 || i >= n)) return
     const item = list[(i % n + n) % n]
-    if (item.src) return item
+    if (item.src && --steps === 0) return item
   }
 }
 // Swipe the card left / right (touch or pen) for the next / previous song.
@@ -1409,12 +1420,13 @@ let stopLayoutSync = () => {}, stopTitleSync = () => {}, stopIntroSync = () => {
 onMounted(async () => {
   warmStage()
   loadControls().then(value => {
-    controlSet.value = value
+    controlSet.value = { ...value, ...controlSet.value }
     // Phones (data and memory) only load the current and upcoming scenes' icons.
     if (!embed && !coarse) whenIdle(() => { if (mode.value === 'songs') preloadControls(Object.keys(value).map(Number)) })
   }).catch(() => {})
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
+  document.addEventListener('visibilitychange', resumePrefetch)
   document.addEventListener('fullscreenchange', onFullscreen)
   document.addEventListener('webkitfullscreenchange', onFullscreen)
   for (const query of [wideQuery, shortQuery, roomyQuery]) query.addEventListener('change', measure)
@@ -1428,7 +1440,7 @@ onMounted(async () => {
   restoring = resume?.mode === mode.value
   if (mode.value === 'mv') { load(mvTrack, false); if (resume?.mode === 'mv' && resume.key === mvTrack.key) resumeAt(resume.t) }
   window.addEventListener('pagehide', saveResume)
-  const songsLoaded = loadSongs().then(() => true, () => false)
+  const songsLoaded = loadSongs(resume?.mode === 'songs' && resume.key.startsWith('user-')).then(() => true, () => false)
   try { scenes.value = await loadScenes() } catch { message('场景清单加载失败'); return }
   if (disposed) return
   if (mode.value === 'songs') {
@@ -1457,6 +1469,7 @@ onMounted(async () => {
     })
     if (disposed) return stage.destroy()
     renderer = stage
+    if (!embed) warmer.start(scenes.value)
     // iOS can drop the WebGL context under memory pressure; PixiJS restores its
     // textures, but the frame on screen must be drawn again.
     canvas.value!.addEventListener('webglcontextrestored', () => requestAnimationFrame(() => render(true)))
@@ -1469,6 +1482,7 @@ onUnmounted(() => {
   cancelAnimationFrame(introRaf)
   clearTimeout(timer)
   clearTimeout(metadataTimer)
+  warmer.stop()
   renderer?.destroy()
   bindMediaSession(false)
   stopLayoutSync()
@@ -1479,6 +1493,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   clearTimeout(resizeTimer)
   window.removeEventListener('pagehide', saveResume)
+  document.removeEventListener('visibilitychange', resumePrefetch)
   document.removeEventListener('fullscreenchange', onFullscreen)
   document.removeEventListener('webkitfullscreenchange', onFullscreen)
   window.removeEventListener('message', previewScene)
@@ -1658,6 +1673,9 @@ onUnmounted(() => {
           <button v-for="value in lyricModes" :key="value" role="radio" :aria-checked="lyricMode === value" @click="lyricMode = value">{{ lyricLabels[value] }}</button>
         </div>
       </section>
+      <button v-if="warmer.supported && !embed" class="option" :disabled="artCached" :aria-pressed="cachingArt" @click="warmer.toggle()">
+        <Download/>{{ cacheLabel }}
+      </button>
       <button class="option" aria-label="添加本地音乐" @click="panel = ''; files?.click()"><FolderOpen/>添加本地音乐</button>
       <!-- Hiding closes the sheet so the result shows at once (⋮ stays to bring it back). -->
       <button class="option" :aria-pressed="clean" @click="clean = !clean; if (clean) panel = ''">

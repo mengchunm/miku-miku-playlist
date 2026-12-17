@@ -69,19 +69,23 @@ const atlasDownloads = new Map<string, Promise<Blob>>()
 // Atlases downloaded in full (in the HTTP cache from then on): they can be decoded
 // without taking bandwidth from the sound.
 const downloaded = new Set<string>()
-export const atlasDownloaded = (url: string) => downloaded.has(url)
+export const atlasPending = (url: string) => atlasDownloads.has(url)
 // Downloaded or on its way: picking it up adds no download.
 export const atlasRequested = (url: string) => downloaded.has(url) || atlasDownloads.has(url)
-export function fetchAtlas(url: string) {
+export function fetchAtlas(url: string, purpose: 'play' | 'ahead' | 'disk' = 'play') {
   let download = atlasDownloads.get(url)
   if (!download) {
-    download = fetch(url).then(response => {
+    download = fetch(url, purpose === 'play' ? undefined : { priority: 'low' }).then(response => {
       if (!response.ok) throw new Error(`atlas ${response.status}`)
       return response.blob()
     }).then(blob => { downloaded.add(url); return blob })
     atlasDownloads.set(url, download)
     // Not picked up (e.g. the song changed): let it go after a while.
-    const forget = () => setTimeout(() => { if (atlasDownloads.get(url) === download) atlasDownloads.delete(url) }, 30000)
+    const forget = () => {
+      const release = () => { if (atlasDownloads.get(url) === download) atlasDownloads.delete(url) }
+      if (purpose === 'disk') release()
+      else setTimeout(release, 30000)
+    }
     download.then(forget, () => atlasDownloads.delete(url))
   }
   return download
@@ -171,7 +175,7 @@ interface Entry<R> { scene: Scene, resource?: R, pending: Promise<void>, dropped
 function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, teardown = () => {}) {
   const cache = new Map<string, Entry<R>>()
   let shown: { id: string, frame: number } | undefined
-  let disposed = false
+  let disposed = false, revision = 0
 
   function ensure(scene: Scene) {
     const key = sceneFile(scene)
@@ -183,7 +187,7 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
     }
     const entry: Entry<R> = { scene, dropped: false, pending: Promise.resolve() }
     entry.pending = loadAtlas(scene).then(image => {
-      if (entry.dropped || disposed) return
+      if (entry.dropped || disposed) { free(image); return }
       entry.resource = backend.prepare(image, scene)
       onReady(scene)
     }, () => { if (cache.get(key) === entry) cache.delete(key) })
@@ -202,14 +206,22 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
   }
 
   return {
-    want(current: Scene, upcoming: Scene[]) {
+    want(current: Scene, upcoming: Scene[], next?: Scene) {
       const keep = new Set([current, ...upcoming].map(scene => sceneFile(scene)))
-      ensure(current).finally(() => {
-        if (disposed) return
+      if (next) keep.add(sceneFile(next))
+      const token = ++revision
+      const pending = ensure(current)
+      evict(keep)
+      return pending.then(async () => {
+        if (disposed || token !== revision) return false
+        // The current song's alternate heart/loop can still be loading
+        // when the next intro is already decoded. Don't gate on those.
+        const ready = next && ensure(next)
         upcoming.forEach(ensure)
         evict(keep)
+        await ready
+        return !disposed && token === revision && !!cache.get(sceneFile(next ?? current))?.resource
       })
-      evict(keep)
     },
     draw(scene: Scene, frame: number, layout: Layout, force = false) {
       const key = sceneFile(scene)

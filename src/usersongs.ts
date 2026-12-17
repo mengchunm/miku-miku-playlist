@@ -59,10 +59,12 @@ export function userControls(entry: UserEntry): { geometry: ControlGeometry, url
 export function userTime(entry: UserEntry): TimeStyle | undefined { return entry.song.time }
 
 export async function loadUserCatalog(): Promise<UserEntry[]> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 6000)
   try {
-    const response = await fetch(new URL('u/catalog.json', document.baseURI), { cache: 'no-cache' })
+    const response = await fetch(new URL('u/catalog.json', document.baseURI), { cache: 'no-cache', signal: controller.signal })
     if (!response.ok) return []
     const data = await response.json()
     return Array.isArray(data?.songs) ? data.songs.filter((e: UserEntry) => Number.isInteger(e?.id) && e.id >= USER_ID_BASE && e.song && e.files) : []
-  } catch { return [] }
+  } catch { return [] } finally { clearTimeout(timeout) }
 }
