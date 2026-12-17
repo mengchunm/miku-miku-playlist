@@ -309,8 +309,8 @@ try {
     await item('エイリアンエイリアン').locator('.zh').filter({ hasText: '外星人外星人' }).waitFor({ state: 'attached' })
     assert.equal((await metadata()).title, 'エイリアンエイリアン（外星人外星人）')
     await titleEvent('ja')
-    await page.locator('.item .zh').first().waitFor({ state: 'detached' })
-    assert.equal(await page.locator('.zh').count(), 0)
+    // Every bilingual title (list, card, sheets) follows, not only the first row.
+    await page.waitForFunction(() => document.querySelectorAll('.zh').length === 0)
     assert.equal((await metadata()).title, 'エイリアンエイリアン')
 
     // Pausing, seeking and a layout change from another document keep the hold frame.

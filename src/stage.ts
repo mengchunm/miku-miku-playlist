@@ -90,7 +90,7 @@ export function fetchAtlas(url: string) {
 let decoder: Worker | null | undefined
 let decodeId = 0
 const decoding = new Map<number, (bitmap?: ImageBitmap) => void>()
-function decodeInWorker(blob: Blob): Promise<ImageBitmap | undefined> {
+function startDecoder() {
   if (decoder === undefined) {
     try {
       decoder = new Worker(new URL('./decodeWorker.ts', import.meta.url), { type: 'module' })
@@ -105,6 +105,9 @@ function decodeInWorker(blob: Blob): Promise<ImageBitmap | undefined> {
       }
     } catch { decoder = null }
   }
+}
+function decodeInWorker(blob: Blob): Promise<ImageBitmap | undefined> {
+  startDecoder()
   if (!decoder) return Promise.resolve(undefined)
   const id = ++decodeId
   return new Promise(resolve => {
@@ -257,7 +260,11 @@ function webglPixi() {
   probe?.getExtension('WEBGL_lose_context')?.loseContext()
   return pixi = ok ? import('pixi.js') : null
 }
-export function warmStage() { webglPixi()?.catch(() => {}) }
+// The decoding worker starts at the same time, so the first atlas does not wait for it.
+export function warmStage() {
+  webglPixi()?.catch(() => {})
+  if (typeof createImageBitmap === 'function') startDecoder()
+}
 
 export async function createStage(canvas: HTMLCanvasElement, onReady: (scene: Scene) => void): Promise<Stage> {
   const loading = webglPixi()
