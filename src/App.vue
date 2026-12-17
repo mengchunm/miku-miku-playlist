@@ -597,7 +597,7 @@ function prefetch() {
   }
   if (soundFirst && !loaded.value && !artFiles(art).every(url => atlasRequested(url) || warmer.cached(url))) return
   const mv = mode.value === 'mv'
-  const next = !mv && loaded.value && !document.hidden ? upcomingTrack() : undefined
+  const next = !mv && loaded.value && !buffering.value && !document.hidden ? upcomingTrack() : undefined
   const nextScene = next && sceneById(next.scene)
   const upcoming = mv ? (coarse ? [1, 2] : [1, 2, 3, 4]).map(d => list[(index.value + d) % list.length]) : []
   if (nextScene) preloadControls([nextScene.id])
@@ -605,7 +605,7 @@ function prefetch() {
   if (art.sleeve) upcoming.unshift(art.atlasSuffix ? scene.value! : plainSleeve(art))
   if (art.likedAtlas) upcoming.unshift(art.atlasSuffix ? scene.value! : likedArt(art))
   void renderer.want(art, upcoming, nextScene && songArt(nextScene)).then(async ready => {
-    if (!ready || mv || disposed || document.hidden || !loaded.value || soundFirst) return
+    if (!ready || mv || disposed || document.hidden || !loaded.value || soundFirst || buffering.value) return
     nextReady = true
     // The second track needs only its compressed bytes. Start them even
     // during the current intro so a quick double skip can reuse the response.
@@ -630,6 +630,9 @@ function warmLyrics(url: string) {
     return response.arrayBuffer()
   }).catch(() => warmedLyrics.delete(url))
 }
+watch(buffering, busy => {
+  if (!busy && renderer && mode.value === 'songs' && loaded.value) prefetch()
+})
 function resumePrefetch() { if (!document.hidden) prefetch() }
 watch([order, likedOnly, () => catalog.length, () => likedOnly.value && likedTracks.value.length], () => {
   if (renderer && mode.value === 'songs') prefetch()
@@ -751,7 +754,14 @@ function thumb(s: Scene, liked?: boolean) {
 // The worker decodes off-thread and GPU uploads still wait for the intro.
 watch(loaded, ready => { if (ready && mode.value === 'songs') prefetch() }, { flush: 'post' })
 watch([activeArt, mode], ([current], [previous]) => {
-  if (current?.id !== previous?.id) loaded.value = false
+  if (current?.id !== previous?.id) {
+    loaded.value = false
+    if (current && renderer && mode.value === 'songs') {
+      const next = upcomingTrack()
+      const following = next && sceneById(next.scene)
+      renderer.prioritize(current, following && songArt(following))
+    }
+  }
   prefetch()
   render()
 })

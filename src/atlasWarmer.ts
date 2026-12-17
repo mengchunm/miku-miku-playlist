@@ -54,7 +54,8 @@ export function createAtlasWarmer(canStart: () => boolean) {
       onDisk.add(url)
       queue.shift()
       if (!queue.length) complete.value = true
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
       // Offline, private mode or quota pressure: don't retry in a tight loop.
       if (++failures >= 4) enabled.value = false
       delay = 30000

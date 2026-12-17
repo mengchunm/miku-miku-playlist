@@ -66,16 +66,19 @@ type AtlasImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap
 // One download per atlas: the first one starts before the renderer exists
 // (App.vue prefetch) and the renderer picks the same response up.
 const atlasDownloads = new Map<string, Promise<Blob>>()
+const speculative = new Map<string, AbortController>()
 // Atlases downloaded in full (in the HTTP cache from then on): they can be decoded
 // without taking bandwidth from the sound.
 const downloaded = new Set<string>()
 export const atlasPending = (url: string) => atlasDownloads.has(url)
 // Downloaded or on its way: picking it up adds no download.
 export const atlasRequested = (url: string) => downloaded.has(url) || atlasDownloads.has(url)
-export function fetchAtlas(url: string, purpose: 'play' | 'ahead' | 'disk' = 'play') {
+export function fetchAtlas(url: string, purpose: 'play' | 'next' | 'ahead' | 'disk' = 'play') {
   let download = atlasDownloads.get(url)
   if (!download) {
-    download = fetch(url, purpose === 'play' ? undefined : { priority: 'low' }).then(response => {
+    const controller = purpose === 'play' ? undefined : new AbortController()
+    if (controller) speculative.set(url, controller)
+    download = fetch(url, { signal: controller?.signal, priority: purpose === 'next' || purpose === 'play' ? 'auto' : 'low' }).then(response => {
       if (!response.ok) throw new Error(`atlas ${response.status}`)
       return response.blob()
     }).then(blob => { downloaded.add(url); return blob })
@@ -86,7 +89,11 @@ export function fetchAtlas(url: string, purpose: 'play' | 'ahead' | 'disk' = 'pl
       if (purpose === 'disk') release()
       else setTimeout(release, 30000)
     }
-    download.then(forget, () => atlasDownloads.delete(url))
+    const finish = () => { if (speculative.get(url) === controller) speculative.delete(url) }
+    download.then(() => { finish(); forget() }, () => {
+      finish()
+      if (atlasDownloads.get(url) === download) atlasDownloads.delete(url)
+    })
   }
   return download
 }
@@ -122,17 +129,20 @@ function decodeInWorker(blob: Blob): Promise<ImageBitmap | undefined> {
   })
 }
 
-async function loadAtlas(scene: Scene): Promise<AtlasImage> {
+async function loadAtlas(scene: Scene, next: boolean): Promise<AtlasImage> {
   // Decoded off the main thread into a bitmap that stays decoded: an <img>
   // after decode() may still be decoded again (synchronously, ~40 MB of lossless
   // WebP) the first time its pixels are read. Same pixels either way.
   async function decode(url: string): Promise<HTMLImageElement | ImageBitmap> {
     if (typeof createImageBitmap === 'function') {
       try {
-        const blob = await fetchAtlas(url)
+        const blob = await fetchAtlas(url, next ? 'next' : 'play')
         atlasDownloads.delete(url)
         return await decodeInWorker(blob) ?? await createImageBitmap(blob)
-      } catch { /* fall back to <img> */ }
+      } catch (error) {
+        // A cancelled speculative request must not restart as an image load.
+        if (error instanceof DOMException && error.name === 'AbortError') throw error
+      }
     }
     const image = new Image()
     image.src = url
@@ -177,7 +187,7 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
   let shown: { id: string, frame: number } | undefined
   let disposed = false, revision = 0
 
-  function ensure(scene: Scene) {
+  function ensure(scene: Scene, next = false) {
     const key = sceneFile(scene)
     const cached = cache.get(key)
     if (cached) {
@@ -186,7 +196,7 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
       return cached.pending
     }
     const entry: Entry<R> = { scene, dropped: false, pending: Promise.resolve() }
-    entry.pending = loadAtlas(scene).then(image => {
+    entry.pending = loadAtlas(scene, next).then(image => {
       if (entry.dropped || disposed) { free(image); return }
       entry.resource = backend.prepare(image, scene)
       onReady(scene)
@@ -206,6 +216,26 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
   }
 
   return {
+    // A direct selection can skip past a large pending next-song sheet. Keep
+    // any requests needed by the selection, including both sleeve layers.
+    prioritize(scene: Scene, next?: Scene) {
+      const keep = new Set([sceneFile(scene), sceneFile(scene, '')])
+      if (next) {
+        keep.add(sceneFile(next))
+        keep.add(sceneFile(next, ''))
+      }
+      for (const [url, controller] of speculative) {
+        if (keep.has(url)) continue
+        controller.abort()
+        speculative.delete(url)
+        atlasDownloads.delete(url)
+        for (const [key, entry] of cache) {
+          if (entry.resource || (key !== url && sceneFile(entry.scene, '') !== url)) continue
+          entry.dropped = true
+          cache.delete(key)
+        }
+      }
+    },
     want(current: Scene, upcoming: Scene[], next?: Scene) {
       const keep = new Set([current, ...upcoming].map(scene => sceneFile(scene)))
       if (next) keep.add(sceneFile(next))
@@ -216,8 +246,8 @@ function cachedStage<R>(backend: Backend<R>, onReady: (scene: Scene) => void, te
         if (disposed || token !== revision) return false
         // The current song's alternate heart/loop can still be loading
         // when the next intro is already decoded. Don't gate on those.
-        const ready = next && ensure(next)
-        upcoming.forEach(ensure)
+        const ready = next && ensure(next, true)
+        upcoming.forEach(scene => ensure(scene))
         evict(keep)
         await ready
         return !disposed && token === revision && !!cache.get(sceneFile(next ?? current))?.resource
