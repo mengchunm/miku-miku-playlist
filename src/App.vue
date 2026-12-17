@@ -247,14 +247,23 @@ const lyricsColumn = computed(() => wide.value && showLyrics.value && !clean.val
 // The phone's full-screen lyrics layer.
 const lyricsOpen = ref(false)
 watch(() => showLyrics.value && !wide.value, shown => { if (!shown) lyricsOpen.value = false })
-// Index of the last line whose time has passed; -1 before the first line. Lyrics are timed
-// against the NetEase audio; lyricOffset shifts them for audio from elsewhere (fetch_pv.py).
+// One audio offset per song aligns its first sung line. Only the display leads
+// the voice, so tapping a line still seeks to the actual vocal onset. Short
+// phrases keep at least 70% of their interval before the next cue takes over.
+const lyricCues = computed(() => {
+  const offset = track.value.lyricOffset ?? 0
+  return lyrics.value.map((line, i, lines) => {
+    const lead = i === 0 ? .45 : Math.min(.45, (line.t - lines[i - 1].t) * .3)
+    return Math.max(0, line.t + offset - lead)
+  })
+})
 const lyricIndex = computed(() => {
-  const list = lyrics.value, t = time.value - (track.value.lyricOffset ?? 0) + .15
+  const list = lyricCues.value, t = time.value
+  if (!playing.value && t === 0) return -1 // keep the song title before play
   let low = 0, high = list.length - 1, found = -1
   while (low <= high) {
     const mid = (low + high) >> 1
-    if (list[mid].t <= t) { found = mid; low = mid + 1 } else high = mid - 1
+    if (list[mid] <= t) { found = mid; low = mid + 1 } else high = mid - 1
   }
   return found
 })
