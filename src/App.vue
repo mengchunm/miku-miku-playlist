@@ -1668,8 +1668,7 @@ onUnmounted(() => {
           <p>在浏览器菜单里选「安装应用」或「添加到主屏幕」（Chrome、Edge）；Mac 上的 Safari 用「文件 → 添加到程序坞」。</p>
         </template>
       </div>
-      <button class="option" @click="openSubmit"><Plus/>投稿歌曲</button>
-      <a class="option" :href="REPO" target="_blank" rel="noopener"><Code/>开源仓库</a>
+      <!-- Contributing and the repository live in the + sheet (share), not here. -->
     </aside>
     </Transition>
 
@@ -1679,7 +1678,7 @@ onUnmounted(() => {
           <span class="name"><b>{{ track.title }}<em v-if="zh(track)" class="zh">{{ zh(track) }}</em></b><small v-if="track.artist">{{ track.artist }}</small></span>
           <button aria-label="关闭歌词" title="关闭歌词" @click="lyricsOpen = false"><X/></button>
         </div>
-        <LyricsList :lines="lyrics" :index="lyricIndex" :translation="lyricMode === 'both'" :tr-only="lyricMode === 'tr'" :loading="lyricsLoading" :offset="track.lyricOffset" :head="lyricHead" @seek="seekLyric"/>
+        <LyricsList :lines="lyrics" :index="lyricIndex" :translation="lyricMode === 'both'" :tr-only="lyricMode === 'tr'" :loading="lyricsLoading" :offset="track.lyricOffset" :head="lyricHead" no-title @seek="seekLyric"/>
       </section>
     </Transition>
     <div v-if="notice" class="notice" role="status">{{ notice }}</div>

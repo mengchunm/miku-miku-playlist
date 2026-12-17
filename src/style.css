@@ -310,7 +310,7 @@ main.resizing .player, main.resizing .playlist, main.resizing .lyrics-panel { tr
 .lyric p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(14px,4.1cqw,22px); font-weight: 650; letter-spacing: -.2px; line-height: 1.35 }
 .lyric .tr { font-size: clamp(13px,3.8cqw,20px); font-weight: 550; opacity: .82; margin-top: 2px }
 .lyric .title p { font-size: clamp(16px,4.9cqw,26px); font-weight: 750 }
-.lyric .title .zh { font-size: clamp(14px,4.2cqw,22px); font-weight: 600; opacity: .82; margin-top: 2px }
+.lyric .title .zh { font-size: clamp(16px,4.9cqw,26px); font-weight: 650; opacity: .86; margin-top: 2px }
 .lyric-enter-active,.lyric-leave-active { transition: opacity .18s, transform .18s }
 .lyric-enter-from { opacity: 0; transform: translateY(5px) }
 .lyric-leave-to { opacity: 0; transform: translateY(-5px) }

@@ -15,7 +15,9 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 //   time and a play button; the button seeks there. Without further scrolling the
 //   guide hides and auto-centering resumes after idleMs.
 // `offset` (lyric_offset of the track) is only used to show the target time.
-const props = defineProps<{ lines: LyricLine[], index: number, translation: boolean, loading: boolean, offset?: number, head?: LyricHead, trOnly?: boolean }>()
+const props = defineProps<{ lines: LyricLine[], index: number, translation: boolean, loading: boolean, offset?: number, head?: LyricHead, trOnly?: boolean,
+  /** The phone sheet's header already names the song: the credits keep only their rows. */
+  noTitle?: boolean }>()
 const emit = defineEmits<{ seek: [line: LyricLine] }>()
 const idleMs = 3000
 const box = ref<HTMLElement>()
@@ -93,8 +95,8 @@ onUnmounted(() => { clearTimeout(idleTimer); resize?.disconnect() })
   <div class="lyrics-wrap" :class="{ scrubbing: aim >= 0 }">
     <div ref="box" class="lyrics-list" tabindex="-1" @wheel.passive="userInput" @touchmove.passive="userInput" @keydown="onKey" @scroll.passive="onScroll">
       <ol v-if="lines.length">
-        <li v-if="head" class="credits" :class="{ current: index < 0 }">
-          <b>{{ head.title }}</b><span v-if="head.zh">{{ head.zh }}</span>
+        <li v-if="head && (!noTitle || head.rows.length)" class="credits" :class="{ current: index < 0 }">
+          <template v-if="!noTitle"><b>{{ head.title }}</b><span v-if="head.zh">{{ head.zh }}</span></template>
           <small v-for="[label, value] in head.rows" :key="label">{{ label }}：{{ value }}</small>
         </li>
         <li v-for="(line, i) in lines" :key="i" class="line">

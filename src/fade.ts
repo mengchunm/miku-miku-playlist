@@ -6,8 +6,13 @@ type AudioSessionNavigator = Navigator & { audioSession?: { type: string } }
 type WebkitWindow = Window & { webkitAudioContext?: typeof AudioContext }
 let generation = 0
 
+// iPhone / iPad (iPadOS reports a Mac with touch). Some iOS versions read a set
+// volume back while the sound stays at full level, so the probe below cannot be
+// trusted there: iOS always fades through Web Audio.
+const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
 export function createFader(el: HTMLAudioElement) {
-  const settable = (() => {
+  const settable = !ios && (() => {
     const before = el.volume
     el.volume = .5
     const ok = Math.abs(el.volume - .5) < .01
