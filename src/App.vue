@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronsLeft, Code, Share, SquarePlus, EllipsisVertical, Eye, EyeOff, FolderOpen, Heart, ListMusic, Maximize, Minimize, Pause, Plus, X, Play, Music2 } from 'lucide-vue-next'
 import { cardPan } from './cardPan'
 import { createFader } from './fade'
-import { atlasDownloaded, createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
+import { atlasRequested, createStage, fetchAtlas, setIntroRunning, geometry as stageGeometry, holdFrame, loadScenes, sceneFile, stageWidth, warmStage, type Scene, type Stage } from './stage'
 import { onLayoutChange, onResumeIntroChange, onTitleLangChange, readLayout, readResumeIntro, readTitleLang, type Layout } from './layout'
 import LyricsList, { type LyricHead, type LyricLine } from './LyricsList.vue'
 import Hibikase from './Hibikase.vue'
@@ -555,10 +555,10 @@ function songArt(next: Scene) {
 function prefetch() {
   const list = scenes.value
   if (renderer && soundFirst) {
-    // Already downloaded (see the download-ahead below): decode it now, it takes
-    // no bandwidth from the sound, so the swing starts right after the tap.
+    // Downloaded or downloading (see downloadAhead): take it up now, it adds nothing
+    // to the sound's bandwidth, so the swing starts on the tap (or as soon as it lands).
     const art = activeArt.value ?? scene.value
-    if (art && artFiles(art).every(atlasDownloaded)) renderer.want(art, [])
+    if (art && artFiles(art).every(atlasRequested)) renderer.want(art, [])
     // Its art on screen: the next songs may start downloading too.
     if (loaded.value) downloadAhead()
     return
@@ -597,12 +597,19 @@ function prefetch() {
 // and before the sound starts. A network fetch has no main-thread cost, so the next
 // song's swing can start on the tap instead of after a download.
 function downloadAhead() {
-  const next = upcomingTrack(), second = order.value === 'shuffle' ? undefined : neighbor(2, true)
-  const songs = [next, second, neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
-  for (const art of songs.map(songArt)) artFiles(art).forEach(url => void fetchAtlas(url).catch(() => {}))
-  preloadControls(songs.map(s => s.id))
-  // The card shown while an atlas decodes (rarely seen now).
-  preloadImages(songs.filter(s => !s.urls).map(s => sceneFile(songArt(s), `${songArt(s).atlasSuffix ?? ''}-first`)))
+  const second = order.value === 'shuffle' ? undefined : neighbor(2, true)
+  const songs = [upcomingTrack(), second, neighbor(-1, true)].map(item => item && sceneById(item.scene)).filter((s): s is Scene => !!s)
+  if (!songs.length) return
+  // The next song first, on its own: shared three ways a slow link took three times
+  // as long to make the very next tap ready. The other two follow.
+  const files = (song: Scene) => artFiles(songArt(song))
+  const fetchAll = (song: Scene) => Promise.allSettled(files(song).map(fetchAtlas))
+  const [next, ...others] = songs
+  preloadControls([next.id])
+  void fetchAll(next).then(() => {
+    others.forEach(fetchAll)
+    preloadControls(others.map(s => s.id))
+  })
 }
 // Control images (buttons, icons, progress bar) of the current scene first, then the
 // upcoming ones; all of them once the page is idle.

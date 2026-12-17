@@ -70,6 +70,8 @@ const atlasDownloads = new Map<string, Promise<Blob>>()
 // without taking bandwidth from the sound.
 const downloaded = new Set<string>()
 export const atlasDownloaded = (url: string) => downloaded.has(url)
+// Downloaded or on its way: picking it up adds no download.
+export const atlasRequested = (url: string) => downloaded.has(url) || atlasDownloads.has(url)
 export function fetchAtlas(url: string) {
   let download = atlasDownloads.get(url)
   if (!download) {
